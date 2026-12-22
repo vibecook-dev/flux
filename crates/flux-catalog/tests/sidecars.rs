@@ -204,3 +204,93 @@ fn a_shows_flux_json_names_its_episodes() {
         .collect();
     assert_eq!(eps, ["The Signal", "The Nest"]);
 }
+
+fn nfo_row(path: &str, plot: &str) -> MetaFileRow {
+    let body = format!("<movie><plot>{plot}</plot></movie>");
+    MetaFileRow {
+        rel_path: path.into(),
+        format: "nfo".into(),
+        size: body.len() as u64,
+        mtime_ns: 1,
+        content: Some(metafiles::parse("nfo", body.as_bytes()).unwrap()),
+        error: None,
+    }
+}
+
+#[test]
+fn batched_metadata_scopes_follow_the_directory_and_stem() {
+    let e = env(LibraryKind::Movies);
+    e.apply(vec![
+        upsert("Films/Quiet.MKV", movie("Quiet", None), None),
+        upsert("Films/Storm.mp4", movie("Storm", None), None),
+        upsert("Films/Series/Quiet.mkv", movie("Another Quiet", None), None),
+        upsert("Films2/Quiet.mkv", movie("Elsewhere", None), None),
+        upsert("Quiet.mp4", movie("At root", None), None),
+    ]);
+    let quiet = e.find_top("Quiet").id;
+    let storm = e.find_top("Storm").id;
+    let other = e.find_top("Another Quiet").id;
+    let elsewhere = e.find_top("Elsewhere").id;
+    let root = e.find_top("At root").id;
+    let upserts = vec![
+        nfo_row("Films/quiet.NFO", "Specific"),
+        nfo_row("Films/movie.nfo", "Shared"),
+        nfo_row("Quiet.nfo", "Root"),
+        nfo_row("Films/Series/quiet.nfo", "Nested"),
+    ];
+    let changes = e
+        .cat
+        .writer()
+        .sync_meta_files(e.root, upserts, vec![])
+        .wait()
+        .unwrap();
+    assert_eq!(changes.items_updated.len(), 4);
+    assert_eq!(e.value(quiet, "overview"), Some(json!("Specific")));
+    assert_eq!(e.value(storm, "overview"), Some(json!("Shared")));
+    assert_eq!(e.value(other, "overview"), Some(json!("Nested")));
+    assert_eq!(e.value(elsewhere, "overview"), None);
+    assert_eq!(e.value(root, "overview"), Some(json!("Root")));
+
+    // A removal and an update in the same directory see the final listing.
+    let changes = e
+        .cat
+        .writer()
+        .sync_meta_files(
+            e.root,
+            vec![nfo_row("Films/Storm.nfo", "Changed")],
+            vec!["Films/quiet.NFO".into(), "Quiet.nfo".into()],
+        )
+        .wait()
+        .unwrap();
+    assert_eq!(changes.items_updated.len(), 3);
+    assert_eq!(e.value(quiet, "overview"), Some(json!("Shared")));
+    assert_eq!(e.value(storm, "overview"), Some(json!("Changed")));
+    assert_eq!(e.src(root, "overview"), None);
+    assert_eq!(e.value(other, "overview"), Some(json!("Nested")));
+}
+
+#[test]
+fn reserved_and_case_variant_names_preserve_specificity_and_order() {
+    let e = env(LibraryKind::Movies);
+    e.apply(vec![
+        upsert("Box/movie.mp4", movie("Feature", None), None),
+        upsert("Box/Bonus.mp4", movie("Bonus", None), None),
+    ]);
+    let feature = e.find_top("Feature").id;
+    let bonus = e.find_top("Bonus").id;
+    let upserts = vec![
+        nfo_row("Box/movie.nfo", "Lowercase"),
+        nfo_row("Box/MOVIE.NFO", "First in SQL order"),
+        nfo_row("Box/Bonus.nfo", "Specific"),
+    ];
+    e.cat
+        .writer()
+        .sync_meta_files(e.root, upserts, vec![])
+        .wait()
+        .unwrap();
+    assert_eq!(e.value(feature, "overview"), Some(json!("First in SQL order")));
+    assert_eq!(e.value(bonus, "overview"), Some(json!("Specific")));
+    e.gone("Box/MOVIE.NFO");
+    assert_eq!(e.value(feature, "overview"), Some(json!("Lowercase")));
+    assert_eq!(e.value(bonus, "overview"), Some(json!("Specific")));
+}
