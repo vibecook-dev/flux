@@ -10,8 +10,8 @@ import { subscribeEvents } from '../api/events';
 import { formatCount } from '../api/format';
 import { refreshFolders } from '../api/folder-list';
 import { refreshCollections, refreshLibrary } from '../api/library-list';
-import { keys, recallSummary } from '../api/queries';
-import { invalidateQueries, peekQuery, setQueryData } from '../api/query';
+import { invalidateChanges, invalidateItem, keys, recallSummary } from '../api/queries';
+import { invalidateQuery, peekQuery, setQueryData } from '../api/query';
 import type { Id, Library, TailnetInfo } from '../api/types';
 import { applyScanProgress } from '../routes/admin-state';
 import { currentRing, postActivity, setRing } from './live';
@@ -40,7 +40,7 @@ export function useEventsBridge(): void {
       added.delete(libraryId);
       refreshLibrary(libraryId);
       refreshFolders(libraryId);
-      invalidateQueries(keys.home);
+      invalidateQuery(keys.home);
       if (ids.length === 0) return;
       const lib = libsNow()?.find((l) => l.id === libraryId);
       const [one, many] = nounFor(lib);
@@ -92,16 +92,13 @@ export function useEventsBridge(): void {
         }
         case 'items_changed': {
           // An agent's edit (or a match) renamed or filled in these: open pages refetch.
-          for (const id of e.updated) {
-            invalidateQueries(keys.item(id));
-            invalidateQueries(keys.facts(id));
-          }
+          for (const id of e.updated) invalidateItem(id);
           if (e.added.length) added.set(e.library_id, [...(added.get(e.library_id) ?? []), ...e.added]);
           if (!timers.has(e.library_id)) timers.set(e.library_id, setTimeout(() => flushAdded(e.library_id), 1500));
           break;
         }
         case 'source_availability': {
-          invalidateQueries(keys.libraries);
+          invalidateQuery(keys.libraries);
           const lib = libsNow()?.find((l) => l.id === e.library_id);
           const where = e.root.split(/[\\/]/).filter(Boolean).pop() ?? e.root;
           postActivity(
@@ -113,7 +110,7 @@ export function useEventsBridge(): void {
           break;
         }
         case 'changes': {
-          invalidateQueries(keys.changes);
+          invalidateChanges();
           const cs = e.changeset;
           const n = plural(cs.change_count, 'change', 'changes');
           const review = { label: 'Review', run: () => navigate(`/changes?open=${cs.id}`) };
@@ -126,11 +123,11 @@ export function useEventsBridge(): void {
           break;
         }
         case 'lenses': {
-          invalidateQueries(keys.serverLenses);
+          invalidateQuery(keys.serverLenses);
           break;
         }
         case 'collections': {
-          invalidateQueries(keys.collections);
+          invalidateQuery(keys.collections);
           refreshCollections();
           break;
         }

@@ -80,13 +80,15 @@ export function setQueryData<T>(key: string, data: T | ((prev: T | undefined) =>
   setState(key, { status: 'success', data: next, error: undefined, updatedAt: Date.now() });
 }
 
+/** A single query, e.g. item:1. Do not match item:10 or allocate entries for unseen IDs. */
+export function invalidateQuery(key: string): void {
+  const e = cache.get(key);
+  if (e && e.state.updatedAt !== 0) setState(key, { ...e.state, updatedAt: 0 });
+}
+
 /** Mark keys starting with `prefix` stale; mounted queries refetch. */
 export function invalidateQueries(prefix: string): void {
-  for (const [key, e] of cache) {
-    if (key.startsWith(prefix)) {
-      setState(key, { ...e.state, updatedAt: 0 });
-    }
-  }
+  for (const key of cache.keys()) if (key.startsWith(prefix)) invalidateQuery(key);
 }
 
 export interface UseQueryOptions {
