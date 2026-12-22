@@ -6,7 +6,7 @@
 import { noteServer } from '../app/update';
 import { manifest, op, type AgentItemDetail, type ChangesListOutput, type Collections, type Lenses } from './agent';
 import { api } from './client';
-import { prefetchQuery, useQuery } from './query';
+import { invalidateQueries, invalidateQuery, prefetchQuery, useQuery } from './query';
 import type { Id, ItemDetail, ItemSummary } from './types';
 
 export const keys = {
@@ -23,6 +23,7 @@ export const keys = {
   invites: 'invites',
   /** Agents' and people's changesets (`changes.list`). */
   changes: 'changes',
+  changeset: (id: Id) => `changeset:${id}`,
   /** One item as the operations see it (`item.get`): details and where each came from. */
   facts: (id: Id) => `facts:${id}`,
   /** Lenses kept on the server (`lenses.list`). */
@@ -58,6 +59,17 @@ export const useServerLenses = (enabled = true) =>
   useQuery(keys.serverLenses, () => op<Lenses>('lenses.list'), { staleMs: 30_000, enabled });
 export const useManifest = () => useQuery(keys.manifest, manifest, { staleMs: 300_000 });
 export const useCollections = () => useQuery(keys.collections, () => op<Collections>('collections.list'), { staleMs: 30_000 });
+
+export function invalidateItem(id: Id): void {
+  invalidateQuery(keys.item(id));
+  invalidateQuery(keys.facts(id));
+}
+
+/** Even older changesets show the current titles and links for their items. */
+export function invalidateChanges(): void {
+  invalidateQuery(keys.changes);
+  invalidateQueries('changeset:');
+}
 
 const summaries = new Map<Id, ItemSummary>();
 

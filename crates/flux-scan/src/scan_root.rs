@@ -140,7 +140,7 @@ pub(crate) fn scan_root(
                 .read_blocking(move |c| scan_support::load_subtrees_snapshot(c, rid, &prefixes))?
         }
     };
-    let idx = Indexes::build(&snapshot, matches!(scope, Scope::Dirs(_)));
+    let mut idx = Indexes::build(&snapshot, matches!(scope, Scope::Dirs(_)));
     // The subtitle files the catalog has there (one index range per dir).
     let sub_prefixes: Vec<String> = match &scope {
         Scope::Full(_) => vec![String::new()],
@@ -181,8 +181,8 @@ pub(crate) fn scan_root(
         root_id: root.id,
         kind: root.library_kind,
         device: device.clone(),
-        fp_index: idx.fp.clone(),
         fp_sizes: idx.fp.iter().map(|&(_, s)| s).collect(),
+        fp_index: std::mem::take(&mut idx.fp),
         other_roots,
         tx: Mutex::new(Some(tx)),
         deferred: Mutex::new(Vec::new()),

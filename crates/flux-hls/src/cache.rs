@@ -59,6 +59,13 @@ impl<K: Hash + Eq + Clone, V: Clone> LruCache<K, V> {
         self.evict();
     }
 
+    /// A single over-budget entry would evict every resident, then itself.
+    pub(crate) fn put_if_fits(&mut self, k: K, v: V, weight: usize) {
+        if weight <= self.budget {
+            self.put(k, v, weight);
+        }
+    }
+
     /// Updates an entry's weight (e.g. once a lazily built value is known).
     pub(crate) fn reweigh(&mut self, k: &K, weight: usize) {
         if let Some(e) = self.map.get_mut(k) {

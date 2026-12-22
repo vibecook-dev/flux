@@ -63,7 +63,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::asset::Asset;
 use crate::burn::{self, BurnIn, BurnKey, BurnProbe};
-use crate::cache::ByteCache;
+use crate::cache::{ByteCache, LruCache};
 use crate::encoders::{Deinterlace, DetectOptions, FfmpegCaps, PipelineInput, VideoEncoder};
 use crate::error::{HlsError, Result};
 use crate::fmp4::{self, EntrySpec, Fragment, InitSpec, Sample, SampleData};
@@ -567,6 +567,10 @@ pub fn default_max_runs(encoder: Option<VideoEncoder>) -> usize {
 }
 
 type VKey = (String, VideoTarget, u32);
+/// Preparation, remux target and piece target. Video bitrate, resolution
+/// and subtitle choices all use the same boundaries. Keep no asset alive.
+type PlanKey = (u64, i64, i64);
+type PlanCache = LruCache<PlanKey, Arc<Vec<Piece>>>;
 /// A piece being produced: `None` until done.
 type Slot = Option<std::result::Result<Bytes, Arc<str>>>;
 /// A piece in flight: its result channel and its run.
@@ -625,6 +629,7 @@ pub struct VideoTranscoder {
     /// Prefetch runs in flight, the ones a request may take a slot from.
     prefetching: Mutex<Vec<Arc<RunCtl>>>,
     cache: Mutex<ByteCache<VKey>>,
+    plans: Mutex<PlanCache>,
     inflight: Mutex<HashMap<VKey, InFlight>>,
     avcc: Mutex<HashMap<(String, VideoTarget), Vec<u8>>>,
     /// Burned-in subtitles named by `VideoTarget::burn`, and what was read
@@ -799,6 +804,8 @@ impl VideoTranscoder {
     /// `max_jobs` bounds concurrent encoder runs, requests and prefetch
     /// together (0: [`default_max_runs`] for the detected encoder).
     pub fn new(ffmpeg: PathBuf, max_jobs: usize, cache_bytes: usize, cancel: CancellationToken) -> Self {
+        // At the default budget this reserves 8 MiB for piece boundaries.
+        let plan_bytes = cache_bytes / 64;
         VideoTranscoder {
             ffprobe: crate::ffmpeg_tools::default_ffprobe(&ffmpeg),
             ffmpeg,
@@ -808,7 +815,8 @@ impl VideoTranscoder {
             max_jobs,
             max_runs: AtomicUsize::new(0),
             prefetching: Mutex::new(Vec::new()),
-            cache: Mutex::new(ByteCache::new(cache_bytes)),
+            cache: Mutex::new(ByteCache::new(cache_bytes - plan_bytes)),
+            plans: Mutex::new(PlanCache::new(plan_bytes)),
             inflight: Mutex::new(HashMap::new()),
             avcc: Mutex::new(HashMap::new()),
             burns: Mutex::new(HashMap::new()),
@@ -947,19 +955,42 @@ impl VideoTranscoder {
         self.stats.lock().map(|s| *s).unwrap_or_default()
     }
 
-    /// Segment cache (entries, bytes, evictions).
+    /// Encoded segments and their plans (entries, bytes, evictions).
     pub(crate) fn cache_usage(&self) -> (usize, usize, u64) {
-        self.cache.lock().map(|c| c.usage()).unwrap_or_default()
+        let segments = self.cache.lock().map(|c| c.usage()).unwrap_or_default();
+        let plans = self.plans.lock().map(|c| c.usage()).unwrap_or_default();
+        (segments.0 + plans.0, segments.1 + plans.1, segments.2 + plans.2)
     }
 
-    /// Drops the cached pieces ([`crate::HlsEngine::trim`]); returns their bytes.
+    /// Drops the cached pieces and plans ([`crate::HlsEngine::trim`]); returns their bytes.
     pub(crate) fn clear_cache(&self) -> usize {
         self.cache.lock().map(|mut c| c.clear()).unwrap_or(0)
+            + self.plans.lock().map(|mut c| c.clear()).unwrap_or(0)
     }
 
     /// The pieces (output segments) of `asset`.
     pub fn pieces(&self, asset: &Asset) -> Vec<Piece> {
         pieces(asset, self.piece_ns)
+    }
+
+    /// Share a file's piece timeline across playlists, seeks and runs.
+    /// Build outside the lock: even a long file with irregular timestamps
+    /// must not delay cache hits for other streams.
+    pub(crate) fn piece_plan(&self, asset: &Asset) -> Arc<Vec<Piece>> {
+        let key = (asset.preparation_id, asset.segments.target_ns, self.piece_ns);
+        if let Some(plan) = self.plans.lock().ok().and_then(|mut c| c.get(&key)) {
+            return plan;
+        }
+        let plan = Arc::new(self.pieces(asset));
+        if let Ok(mut cache) = self.plans.lock() {
+            if let Some(existing) = cache.get(&key) {
+                return existing;
+            }
+            // Charge the allocation plus the Arc and the LRU's two map entries.
+            let bytes = plan.capacity() * size_of::<Piece>() + 256;
+            cache.put_if_fits(key, plan.clone(), bytes);
+        }
+        plan
     }
 
     /// ffmpeg arguments for a run covering `run` (consecutive pieces) with
@@ -1748,7 +1779,7 @@ impl VideoTranscoder {
 
     /// Starts producing piece `n` (and the run after it) in the background.
     pub fn warm(self: &Arc<Self>, key: &str, asset: Arc<Asset>, target: VideoTarget, n: usize) {
-        let all = Arc::new(self.pieces(&asset));
+        let all = self.piece_plan(&asset);
         if n < all.len() {
             let k: VKey = (key.to_string(), target, n as u32);
             let known = self.cache.lock().map(|c| c.contains(&k)).unwrap_or(true)
@@ -1777,7 +1808,7 @@ impl VideoTranscoder {
             Some(a) => a,
             None => {
                 // The lowest piece in flight for this recipe, else piece 0.
-                let all = Arc::new(self.pieces(&asset));
+                let all = self.piece_plan(&asset);
                 let first = self.inflight.lock().ok().and_then(|m| {
                     m.keys()
                         .filter(|k| k.0 == key && k.1 == target)
@@ -1839,7 +1870,7 @@ impl VideoTranscoder {
         target: VideoTarget,
         n: usize,
     ) -> Result<SegmentBody> {
-        let all = Arc::new(self.pieces(&asset));
+        let all = self.piece_plan(&asset);
         let bytes = self.get(key, &asset, target, &all, n).await?;
         self.prefetch_after(key, &asset, target, &all, n);
         Ok(SegmentBody::from_bytes(bytes))
@@ -1849,6 +1880,59 @@ impl VideoTranscoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn piece_plans_follow_preparation_and_both_durations() {
+        use crate::test_mkv::{TestMkv, PPS, SPS_PROGRESSIVE};
+        let (path, _) = TestMkv {
+            sps: SPS_PROGRESSIVE,
+            pps: PPS,
+            inband: vec![vec![]; 6],
+            flag_interlaced: None,
+            idr: vec![],
+        }
+        .write("piece-cache.mkv");
+        let mut asset = Asset::open(&path, 6_000_000_000).unwrap();
+        let source = Arc::downgrade(asset.source());
+        let mut video = VideoTranscoder::new("ffmpeg".into(), 1, 64 << 10, CancellationToken::new());
+        let first = video.piece_plan(&asset);
+        assert_eq!(*first, video.pieces(&asset));
+        assert!(Arc::ptr_eq(&first, &video.piece_plan(&asset)));
+        let used = video.cache_usage();
+        assert_eq!(used.0, 1);
+        assert!((1..=1024).contains(&used.1));
+
+        // One piece per frame exceeds the entire plan budget. It can still
+        // serve this request without evicting the previous timeline.
+        video.piece_ns = 40_000_000;
+        let many = video.piece_plan(&asset);
+        assert!(many.len() > first.len());
+        assert_eq!(*many, video.pieces(&asset));
+        assert_eq!(video.cache_usage(), used);
+        video.piece_ns = 2_000_000_000;
+        assert!(Arc::ptr_eq(&first, &video.piece_plan(&asset)));
+
+        // A different remux target also changes the piece boundaries.
+        asset.segments = SegmentPlan::build(&asset.index, 1_000_000_000).unwrap();
+        let shorter = video.piece_plan(&asset);
+        assert_ne!(*first, *shorter);
+        assert_eq!(*shorter, video.pieces(&asset));
+        assert!(Arc::ptr_eq(&shorter, &video.piece_plan(&asset)));
+
+        let reopened = Asset::with_index(asset.index.clone(), 1_000_000_000).unwrap();
+        drop(asset);
+        assert!(source.upgrade().is_none(), "plans must not pin a source");
+        let next = video.piece_plan(&reopened);
+        assert!(!Arc::ptr_eq(&shorter, &next));
+        let bytes = video.cache_usage().1;
+        assert!(bytes > 0 && bytes <= 1024);
+        assert_eq!(video.clear_cache(), bytes);
+        assert_eq!(video.cache_usage().1, 0);
+        let rebuilt = video.piece_plan(&reopened);
+        assert!(!Arc::ptr_eq(&next, &rebuilt));
+        assert_eq!(next, rebuilt);
+        let _ = std::fs::remove_file(path);
+    }
 
     fn out(syncs: &[usize], len: usize) -> Vec<(Bytes, bool)> {
         (0..len).map(|i| (Bytes::new(), syncs.contains(&i))).collect()

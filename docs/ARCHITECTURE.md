@@ -105,6 +105,7 @@ Dependencies point strictly downward, with no cycles:
 - Demuxed audio renditions; always offer stereo AAC.
 - Audio transcode via ffmpeg, per segment and stateless (byte-identical however requested).
 - Video transcode via ffmpeg, keyframe-aligned and cacheable; frame counts from the index's real frame times. Its bytes are equivalent, not identical, across encoder runs, so it is served with weak ETags (`HlsEngine::is_deterministic`).
+- The MP4 index walks the sample-to-chunk runs once alongside the chunk offsets. Playlists, seeks and transcode requests share a piece timeline keyed by asset preparation, source segment duration and output piece duration. Timelines use up to 1/64 of the video cache budget (8 MiB by default). Oversized timelines bypass the cache, and trimming releases both timelines and encoded pieces.
 - Sources hold no file descriptor while idle (closed after 30 s, or at once when the file is deleted or replaced).
 
 ### flux-catalog
@@ -117,16 +118,23 @@ Dependencies point strictly downward, with no cycles:
 - Every edit through the agent operations is a changeset (`changes`): applied or proposed, journaled field by field, undoable while the fields still hold what it set.
 - A file's fix (`file_fix`, `fixes`) corrects what its name says: every placement goes by the stored guess with the fix applied, so a fix holds through rescans and re-parses. A pin (`of`) follows its work through merges.
 - Metadata files beside the videos (`.flux.json`, `.nfo`: `meta_file`, `metafiles`) are read once per change and rank between agents and providers; a value one no longer gives goes back to flux.
+- Each metadata import groups changed and removed files by folder. The writer indexes sidecar names by root, folder and video stem for the duration of that batch. Folder-wide metadata still applies to the relevant descendants.
 - Collections (`collections`) are picked titles and/or a rule; a rule never counts a value the reader may not see.
 
 ### flux-scan
 
 - Progressive availability: an item is browsable right after probe and parse.
 - A zero-change rescan opens zero files and writes zero WAL frames.
+- In Videos libraries, the name parser checks sibling names only when a filename could be one part of a multipart video.
 - Per-device I/O semaphore. Priorities: play-triggered > watcher > scheduled > deep work.
 - Symlinks: links inside the library's roots are aliases and never followed; links leaving them are followed once per target, and a new file reached that way is cataloged only if it probes as media (docs/prototype/scan.md "Symlinks").
 - Unreachable is never deleted, below the root too: a dangling link or an unmounted sub-volume is *unread*.
 - Failed probes are retried with backoff; a request that joins a running scan gets one follow-up pass.
+
+### Web library updates
+
+- The shell handles live events for all open views. An item update marks its detail and facts queries stale by exact ID. The shell batches list and folder refreshes per library over 1.5 seconds.
+- All keeps one cursor per library and appends titles until it needs another page to decide which title comes next. A replacement page resets the merge. Active lists stay loaded even above the six-list cache limit. Navigation releases unused lists as subscriptions end.
 
 ### flux-net
 

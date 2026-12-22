@@ -4,7 +4,7 @@
  * pages; proposals to apply or turn down; undo for the rest. And how to
  * connect an agent in the first place.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTitle } from '../app/useTitle';
 import { Link } from '../app/Link';
 import {
@@ -23,9 +23,8 @@ import {
   type FileFix,
   type Link as SourceLink,
 } from '../api/agent';
-import { subscribeEvents } from '../api/events';
 import { formatAgo, formatCount } from '../api/format';
-import { keys, useChanges, useManifest, useServer } from '../api/queries';
+import { invalidateChanges, keys, useChanges, useManifest, useServer } from '../api/queries';
 import { invalidateQueries, useQuery } from '../api/query';
 import type { Id } from '../api/types';
 import { Icon } from '../components/Icon';
@@ -189,7 +188,7 @@ function fixOf(v: unknown): FileFix | null {
 }
 
 function ChangesetBody({ id }: { id: Id }) {
-  const q = useQuery(`changeset:${id}`, () => op<Changeset>('changes.get', { changeset: id }), { staleMs: 2_000 });
+  const q = useQuery(keys.changeset(id), () => op<Changeset>('changes.get', { changeset: id }), { staleMs: 2_000 });
   if (q.status === 'error') return <p className={styles.errorNote}>{q.error instanceof Error ? q.error.message : 'Couldn’t load this changeset.'}</p>;
   if (!q.data) return <div className={`skeleton ${styles.bodySkeleton}`} />;
   if (q.data.moves_files) {
@@ -286,8 +285,7 @@ function ChangesetCard({
         const kept = d.not_done.map((n) => (cs.moves_files ? n.reason : `${fieldName(n.field)} (${n.reason})`));
         const did = action === 'undo' ? 'Undone' : action === 'apply' ? 'Applied' : 'Turned down';
         setNote(action === 'reject' ? did : `${did}: ${plural(d.done, 'change')}${kept.length ? `. Left as it was: ${kept.join(', ')}` : ''}.`);
-        invalidateQueries(keys.changes);
-        invalidateQueries(`changeset:${cs.id}`);
+        invalidateChanges();
         invalidateQueries('facts:');
         invalidateQueries('item:');
       })
@@ -372,18 +370,6 @@ export default function Changes({ query }: { query: URLSearchParams }) {
   const [older, setOlder] = useState<ChangesetSummary[]>([]);
   const [notes, setNotes] = useState<Record<Id, string>>({});
   const [next, setNext] = useState<Id | null | undefined>(undefined);
-
-  // Live: an agent's new changeset appears as it lands.
-  useEffect(
-    () =>
-      subscribeEvents((e) => {
-        if (e.type === 'changes') {
-          invalidateQueries(keys.changes);
-          invalidateQueries(`changeset:${e.changeset.id}`);
-        }
-      }),
-    [],
-  );
 
   const first = list.data;
   const cursor = next === undefined ? (first?.next ?? null) : next;

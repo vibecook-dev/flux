@@ -144,18 +144,43 @@ impl Mp4Tables {
         }
     }
 
+    /// (file offset, samples) per chunk. Interleaved audio can change its
+    /// samples-per-chunk almost every chunk. Walk the 1-based stsc runs
+    /// alongside the offsets so the whole expansion stays linear.
+    fn chunks(&self) -> impl Iterator<Item = (u64, u32)> + '_ {
+        let mut runs = std::borrow::Cow::Borrowed(self.stsc.as_slice());
+        if !runs.is_sorted_by_key(|e| e.0) {
+            // A malformed table can jump backwards. Preserve the old rule
+            // (last applicable entry wins): earlier runs starting at or
+            // after a later one can never apply. Valid tables allocate nothing.
+            let mut effective = Vec::new();
+            for &(first, count) in runs.iter().rev() {
+                if effective.last().is_none_or(|&(later, _)| first < later) {
+                    effective.push((first, count));
+                }
+            }
+            effective.reverse();
+            runs = std::borrow::Cow::Owned(effective);
+        }
+        let mut next = 0;
+        let mut per = 0;
+        self.chunk_offsets.iter().enumerate().map(move |(i, &off)| {
+            while let Some(&(first, count)) = runs.get(next) {
+                if first as usize > i + 1 {
+                    break;
+                }
+                per = count;
+                next += 1;
+            }
+            (off, per)
+        })
+    }
+
     /// (file offset, size) of sample `i`, by walking the chunk table.
     pub fn sample_location(&self, i: u32) -> Option<(u64, u32)> {
         let mut first = 0u64; // first sample of the chunk
-        for (ci, &chunk_off) in self.chunk_offsets.iter().enumerate() {
-            let chunk_no = ci as u32 + 1;
-            let per = self
-                .stsc
-                .iter()
-                .rev()
-                .find(|e| e.0 <= chunk_no)
-                .map(|e| e.1 as u64)
-                .unwrap_or(0);
+        for (chunk_off, per) in self.chunks() {
+            let per = u64::from(per);
             if (i as u64) < first + per {
                 let mut off = chunk_off;
                 for k in first..i as u64 {
@@ -218,16 +243,11 @@ impl Mp4Tables {
         let mut run_left = self.stts.first().map(|e| e.0 as u64).unwrap_or(0);
         let mut t = 0i64;
         let mut sample = 0u64;
-        for (ci, &off) in self.chunk_offsets.iter().enumerate() {
-            let chunk_no = ci as u32 + 1;
-            let per = self
-                .stsc
-                .iter()
-                .rev()
-                .find(|e| e.0 <= chunk_no)
-                .map(|e| e.1 as u64)
-                .unwrap_or(0)
-                .min(n.saturating_sub(sample));
+        for (off, per) in self.chunks() {
+            if sample == n {
+                break;
+            }
+            let per = u64::from(per).min(n - sample);
             if per == 0 {
                 continue;
             }
@@ -303,20 +323,12 @@ impl Mp4Tables {
         }
         // Chunk offsets → sample offsets.
         let mut sample = 0usize;
-        for (ci, &chunk_off) in self.chunk_offsets.iter().enumerate() {
-            let chunk_no = ci as u32 + 1;
-            let per_chunk = self
-                .stsc
-                .iter()
-                .rev()
-                .find(|e| e.0 <= chunk_no)
-                .map(|e| e.1)
-                .unwrap_or(0);
+        for (chunk_off, per_chunk) in self.chunks() {
+            if sample == n {
+                break;
+            }
             let mut off = chunk_off;
-            for _ in 0..per_chunk {
-                if sample >= n {
-                    break;
-                }
+            for _ in 0..(per_chunk as usize).min(n - sample) {
                 s.offset.push(off);
                 off += s.size[sample] as u64;
                 sample += 1;
@@ -2877,6 +2889,42 @@ mod tests {
         let mut cursor = 0;
         let sync: Vec<bool> = (0..4).map(|i| t.is_sync(i, &mut cursor)).collect();
         assert_eq!(sync, s.sync);
+    }
+
+    #[test]
+    fn chunk_runs_agree_for_sample_lookup_and_both_expansions() {
+        let mut t = Mp4Tables {
+            timescale: 1000,
+            stts: vec![(6, 10)],
+            ctts: vec![],
+            sizes: vec![2, 3, 5, 7, 11, 13],
+            constant_size: None,
+            sample_count: 6,
+            // No first run, a repeated boundary, an empty chunk and a
+            // final count larger than the number of remaining samples.
+            stsc: vec![(2, 1), (4, 3), (4, 2), (5, 0), (6, u32::MAX)],
+            chunk_offsets: vec![100, 200, 300, 400, 500, 600, 700],
+            sync: None,
+            edit_shift: 0,
+        };
+        for unordered in [false, true] {
+            if unordered {
+                t.stsc.insert(1, (5, 99)); // superseded by the later run at 4
+            }
+            let samples = t.expand();
+            assert_eq!(samples.offset, [200, 300, 400, 405, 600, 611]);
+            let chunks = t.expand_chunks();
+            assert_eq!(chunks.offset, [200, 300, 400, 600]);
+            assert_eq!(chunks.size, [2, 3, 12, 24]);
+            assert_eq!(chunks.dts, [0, 10, 20, 40]);
+            for (i, &off) in samples.offset.iter().enumerate() {
+                assert_eq!(t.sample_location(i as u32), Some((off, t.sizes[i])));
+            }
+        }
+        t.stsc.clear();
+        assert!(t.expand_chunks().is_empty());
+        assert_eq!(t.expand().offset, [0; 6]);
+        assert_eq!(t.sample_location(0), None);
     }
 
     /// ROB-2: a 1.6 MB file whose `stsz` claims 60 M identical samples (or a

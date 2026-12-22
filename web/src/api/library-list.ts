@@ -55,6 +55,8 @@ export class LibraryList {
   error: unknown = null;
   /** Bumped on every change; the React snapshot. */
   version = 0;
+  /** Bumped only when previous pages stop being a prefix (for All's merge). */
+  generation = 0;
   private listeners = new Set<() => void>();
   private abort: AbortController | null = null;
 
@@ -67,8 +69,15 @@ export class LibraryList {
 
   subscribe = (cb: () => void) => {
     this.listeners.add(cb);
-    return () => this.listeners.delete(cb);
+    return () => {
+      this.listeners.delete(cb);
+      if (!requested.has(this) && lists.size > CACHE_LIMIT) trim();
+    };
   };
+
+  get subscribed(): boolean {
+    return this.listeners.size > 0;
+  }
 
   private emit() {
     this.version++;
@@ -83,7 +92,10 @@ export class LibraryList {
     this.abort?.abort();
     const ctl = new AbortController();
     this.abort = ctl;
-    if (!keep) this.items = [];
+    if (!keep) {
+      this.items = [];
+      this.generation++;
+    }
     this.done = false;
     this.error = null;
     this.emit();
@@ -102,6 +114,7 @@ export class LibraryList {
         const page: Page<ItemSummary> =
           this.collectionId === null ? await api.libraryItems(this.libraryId, q, signal) : await api.collectionItems(this.collectionId, q, signal);
         if (signal.aborted) return;
+        if (firstPage) this.generation++;
         this.items = firstPage ? page.items : this.items.concat(page.items);
         firstPage = false;
         this.total = page.total ?? (page.next ? null : this.items.length);
@@ -123,16 +136,19 @@ export class LibraryList {
   }
 }
 
+const CACHE_LIMIT = 6;
 const lists = new Map<string, LibraryList>();
+// A render acquires all its lists before React subscribes. During a transition
+// the previous space may still have subscribers, so trim again on unsubscribe.
+let requested = new Set<LibraryList>();
 
-/** Shared list per (library, sort); kept for instant back-navigation. */
-export function getLibraryList(libraryId: Id, sort: LibrarySort): LibraryList {
-  return cached(`${libraryId}|${sort}`, () => new LibraryList(libraryId, sort));
-}
-
-/** Shared list per (collection, sort). */
-export function getCollectionList(collectionId: Id, sort: LibrarySort): LibraryList {
-  return cached(`c${collectionId}|${sort}`, () => new LibraryList(0, sort, collectionId));
+function trim() {
+  for (const [key, list] of lists) {
+    if (lists.size <= CACHE_LIMIT) break;
+    if (requested.has(list) || list.subscribed) continue;
+    list.dispose();
+    lists.delete(key);
+  }
 }
 
 function cached(key: string, make: () => LibraryList): LibraryList {
@@ -141,15 +157,28 @@ function cached(key: string, make: () => LibraryList): LibraryList {
     list = make();
     lists.set(key, list);
     list.load();
-    // Keep memory bounded: at most six lists (10k summaries is ~4 MB); "All" holds one per library.
-    if (lists.size > 6) {
-      const oldest = lists.keys().next().value;
-      if (oldest !== undefined && oldest !== key) {
-        lists.get(oldest)?.dispose();
-        lists.delete(oldest);
-      }
-    }
   }
+  return list;
+}
+
+/** Keep the space together, even when All has more libraries than the back cache. */
+export function getLibraryLists(ids: readonly Id[], sort: LibrarySort): LibraryList[] {
+  const group = ids.map((id) => cached(`${id}|${sort}`, () => new LibraryList(id, sort)));
+  requested = new Set(group);
+  trim();
+  return group;
+}
+
+/** Shared list per (library, sort); kept for instant back-navigation. */
+export function getLibraryList(libraryId: Id, sort: LibrarySort): LibraryList {
+  return getLibraryLists([libraryId], sort)[0];
+}
+
+/** Shared list per (collection, sort). */
+export function getCollectionList(collectionId: Id, sort: LibrarySort): LibraryList {
+  const list = cached(`c${collectionId}|${sort}`, () => new LibraryList(0, sort, collectionId));
+  requested = new Set([list]);
+  trim();
   return list;
 }
 

@@ -51,6 +51,7 @@ pub mod eval;
 pub mod hard_cases;
 
 pub use flux_core::names::{ExtraKind, GuessKind, LibraryKind, NameGuess, ProviderIds, PARSER_VERSION};
+pub use resolve::parse_video;
 pub use text::norm_key;
 
 /// When to consult the fallback parser.
@@ -98,7 +99,7 @@ pub fn parse(rel_path: &Path, siblings: &[&str], kind: LibraryKind) -> NameGuess
 /// fallback.
 pub fn parse_with(rel_path: &Path, siblings: &[&str], kind: LibraryKind, opts: ParseOptions) -> NameGuess {
     if kind == LibraryKind::Videos {
-        return resolve::video(rel_path, siblings);
+        return parse_video(rel_path, siblings.iter().copied());
     }
     let resolve::Resolved { mut guess, ctx } = resolve::resolve(rel_path, siblings, kind);
     let needs = guess.confidence < resolve::FALLBACK_THRESHOLD || guess.kind == GuessKind::Unknown;
