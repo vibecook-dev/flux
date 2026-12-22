@@ -5,7 +5,7 @@ const libraryItems = vi.fn<(id: number, q: { cursor: string | null; limit: numbe
 vi.mock('./client', () => ({ api: { libraryItems: (...a: Parameters<typeof libraryItems>) => libraryItems(...a) } }));
 vi.mock('./queries', () => ({ rememberSummaries: () => undefined }));
 
-const { holdPaging, LibraryList } = await import('./library-list');
+const { getLibraryList, getLibraryLists, holdPaging, LibraryList } = await import('./library-list');
 
 const item = (id: number) => ({ id, title: `T${id}` }) as ItemSummary;
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -50,5 +50,46 @@ describe('LibraryList paging', () => {
     holdPaging(false);
     await flush();
     expect(libraryItems).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('LibraryList cache', () => {
+  it('retains all eight first pages until navigation, then trims unsubscribed lists to six', async () => {
+    const signals = new Map<number, AbortSignal | undefined>();
+    libraryItems.mockImplementation((id, _q, signal) => {
+      signals.set(id, signal);
+      return Promise.resolve({ items: [item(id)], next: null, total: 1 });
+    });
+    const ids = [11, 12, 13, 14, 15, 16, 17, 18];
+    const group = getLibraryLists(ids, 'title');
+    const offs = group.map((list) => list.subscribe(() => undefined));
+    await flush();
+    expect(group.map((list) => list.items[0].id)).toEqual(ids);
+    expect(getLibraryLists(ids, 'title')).toEqual(group);
+    expect(libraryItems).toHaveBeenCalledTimes(8);
+
+    // The new space is acquired before React releases the old subscriptions.
+    expect(getLibraryList(11, 'title')).toBe(group[0]);
+    expect([...signals.values()].some((signal) => signal?.aborted)).toBe(false);
+    for (const off of offs) off();
+    expect([...signals.values()].filter((signal) => signal?.aborted)).toHaveLength(2);
+    expect(signals.get(11)?.aborted).toBe(false);
+    expect(getLibraryList(12, 'title')).not.toBe(group[1]);
+    await flush();
+  });
+
+  it('keeps an old generation visible during refresh and resets it when the first fresh page arrives', async () => {
+    libraryItems.mockResolvedValueOnce({ items: [item(1)], next: null, total: 1 })
+      .mockResolvedValueOnce({ items: [item(2)], next: null, total: 1 });
+    const list = new LibraryList(42, 'added');
+    list.load();
+    await flush();
+    const generation = list.generation;
+    list.load(true);
+    expect(list.items[0].id).toBe(1);
+    expect(list.generation).toBe(generation);
+    await flush();
+    expect(list.generation).toBeGreaterThan(generation);
+    expect(list.items[0].id).toBe(2);
   });
 });

@@ -6,7 +6,7 @@
  */
 import { useMemo, useSyncExternalStore } from 'react';
 import { titleSortKey } from './format';
-import { getCollectionList, getLibraryList, type LibraryList } from './library-list';
+import { getCollectionList, getLibraryLists, type LibraryList } from './library-list';
 import type { ItemSummary, Library, LibrarySort } from './types';
 
 /** `all`, a library id, or a collection (`c3`). */
@@ -55,53 +55,50 @@ function compare(sort: LibrarySort): (a: ItemSummary, b: ItemSummary) => number 
   }
 }
 
+type Source = Pick<LibraryList, 'items' | 'done' | 'generation'>;
+
 /**
- * The part of a merged list that can no longer change: everything up to the
- * smallest "last loaded" title among the lists still loading. Showing only this
- * prefix (and placeholders for the rest) keeps titles from shifting while other
- * libraries' pages arrive.
+ * A stable k-way merge for one space. Stop at the first exhausted, unfinished
+ * source: its next item might beat (or tie) every other head. Append only
+ * settled rows, so the cursor for each library never needs to move backwards
+ * until a library refresh replaces its pages.
  */
-export function settledPrefix(merged: readonly ItemSummary[], lists: readonly { items: readonly ItemSummary[]; done: boolean }[], sort: LibrarySort): readonly ItemSummary[] {
-  const open = lists.filter((l) => !l.done);
-  if (open.length === 0) return merged;
-  if (open.some((l) => l.items.length === 0)) return [];
+export function createSpaceMerge(sort: LibrarySort) {
   const cmp = compare(sort);
-  const frontier = open.map((l) => l.items[l.items.length - 1]).reduce((a, b) => (cmp(a, b) <= 0 ? a : b));
-  let lo = 0;
-  let hi = merged.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (cmp(merged[mid], frontier) <= 0) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo === merged.length ? merged : merged.slice(0, lo);
-}
+  let cursors: { list: Source; generation: number; next: number }[] = [];
+  let items: readonly ItemSummary[] = [];
 
-/** Merge already-sorted lists (k-way, stable by list order). */
-export function mergeSorted(lists: readonly (readonly ItemSummary[])[], sort: LibrarySort): ItemSummary[] {
-  const cmp = compare(sort);
-  const out: ItemSummary[] = [];
-  const idx = lists.map(() => 0);
-  const total = lists.reduce((n, l) => n + l.length, 0);
-  while (out.length < total) {
-    let best = -1;
-    for (let k = 0; k < lists.length; k++) {
-      if (idx[k] >= lists[k].length) continue;
-      if (best < 0 || cmp(lists[k][idx[k]], lists[best][idx[best]]) < 0) best = k;
+  return (lists: readonly Source[]): readonly ItemSummary[] => {
+    if (lists.length !== cursors.length || cursors.some((c, i) => c.list !== lists[i] || c.generation !== c.list.generation)) {
+      cursors = lists.map((list) => ({ list, generation: list.generation, next: 0 }));
+      items = [];
     }
-    out.push(lists[best][idx[best]++]);
-  }
-  return out;
+    if (lists.length === 1) return lists[0].items;
+
+    const added: ItemSummary[] = [];
+    merge: for (;;) {
+      let best: (typeof cursors)[number] | undefined;
+      for (const c of cursors) {
+        const head = c.list.items[c.next];
+        if (!head) {
+          if (!c.list.done) break merge;
+        } else if (!best || cmp(head, best.list.items[best.next]) < 0) {
+          best = c;
+        }
+      }
+      if (!best) break;
+      added.push(best.list.items[best.next++]);
+    }
+    // Previous snapshots can still be on screen. Never mutate their array,
+    // and let the lenses skip work when no additional row is ready.
+    if (added.length) items = items.concat(added);
+    return items;
+  };
 }
 
-function snapshotOf(lists: readonly LibraryList[], sort: LibrarySort, cache: { key: string; items: readonly ItemSummary[] }): SpaceSnapshot {
+function snapshotOf(lists: readonly LibraryList[], merge: ReturnType<typeof createSpaceMerge>): SpaceSnapshot {
   const version = lists.map((l) => `${l.key}:${l.version}`).join(',');
-  let items = cache.items;
-  if (cache.key !== version) {
-    items = lists.length === 1 ? lists[0].items : settledPrefix(mergeSorted(lists.map((l) => l.items), sort), lists, sort);
-    cache.key = version;
-    cache.items = items;
-  }
+  const items = merge(lists);
   const totals = lists.map((l) => l.total);
   return {
     items,
@@ -126,12 +123,11 @@ export function useSpaceList(space: SpaceId, sort: LibrarySort, libraries: reado
     if (space !== 'all') return [];
     return libraries ? allLibraries(libraries).map((l) => l.id) : [];
   }, [space, libraries]);
-  const key = `${collection ?? ids.join(',')}|${sort}`;
   const lists = useMemo(
-    () => (collection !== null ? [getCollectionList(collection, sort)] : ids.map((id) => getLibraryList(id, sort))),
+    () => (collection !== null ? [getCollectionList(collection, sort)] : getLibraryLists(ids, sort)),
     [collection, ids, sort],
   );
-  const cache = useMemo(() => ({ key: '', items: [] as readonly ItemSummary[] }), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const merge = useMemo(() => createSpaceMerge(sort), [sort]);
   const subscribe = useMemo(
     () => (cb: () => void) => {
       const offs = lists.map((l) => l.subscribe(cb));
@@ -147,8 +143,8 @@ export function useSpaceList(space: SpaceId, sort: LibrarySort, libraries: reado
   const pending = space === 'all' && libraries === undefined;
   return useMemo(() => {
     if (pending) return { items: [], total: null, done: false, error: null, version: 'pending', reload: () => undefined };
-    return snapshotOf(lists, sort, cache);
+    return snapshotOf(lists, merge);
     // `version` changes whenever a list changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lists, sort, cache, version, pending]);
+  }, [lists, merge, version, pending]);
 }
