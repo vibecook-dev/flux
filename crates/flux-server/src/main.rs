@@ -315,9 +315,11 @@ impl Stop {
 /// 90 s); the error and the status keep such a bug visible. `since` names
 /// what happened `after` ago, and `why` why flux can't wait any longer.
 fn exit_watchdog(after: Duration, since: &'static str, why: &'static str) {
+    // Use the normal thread stack. A 64 KiB stack can hit its guard page
+    // during thread startup, crashing the server before it can restart.
+    // This thread exists only during shutdown.
     let spawned = std::thread::Builder::new()
         .name("flux-exit-watchdog".into())
-        .stack_size(64 << 10)
         .spawn(move || {
             std::thread::sleep(after);
             tracing::error!(
