@@ -69,7 +69,7 @@ pub struct EngineConfig {
     /// ([`crate::vtranscode::default_max_runs`]: 6 on hardware, 3 for
     /// libx264).
     pub max_video_transcodes: usize,
-    /// Byte budget of the transcoded-video segment cache.
+    /// Byte budget for transcoded video, including 1/64 for piece plans.
     pub video_cache_bytes: usize,
     /// Transcoded video segments kept encoded ahead of the last request.
     pub video_lookahead: u32,
@@ -207,7 +207,7 @@ pub struct CacheUsage {
     pub subtitles: (usize, usize, u64),
     /// … of transcoded audio segments.
     pub audio_segments: (usize, usize, u64),
-    /// … of transcoded video segments.
+    /// … of transcoded video segments and their piece plans.
     pub video_segments: (usize, usize, u64),
     /// … of segments produced by `warm` for the request that follows.
     pub warmed: (usize, usize, u64),
@@ -572,7 +572,7 @@ impl HlsEngine {
         Ok(match r {
             Rendition::Subtitle(t) => playlist::subtitle_playlist(asset, *t),
             Rendition::Video if VideoTarget::from_op(&plan.video).is_some() => {
-                playlist::pieces_playlist(&self.inner.video.pieces(asset), asset.segments.timescale)
+                playlist::pieces_playlist(&self.inner.video.piece_plan(asset), asset.segments.timescale)
             }
             _ => playlist::media_playlist(asset),
         })
@@ -585,7 +585,7 @@ impl HlsEngine {
     pub fn segment_at(&self, asset: &Asset, plan: &PlaybackPlan, r: &Rendition, t_secs: f64) -> u32 {
         match r {
             Rendition::Video if VideoTarget::from_op(&plan.video).is_some() => {
-                let pieces = self.inner.video.pieces(asset);
+                let pieces = self.inner.video.piece_plan(asset);
                 let ts = asset.segments.timescale.max(1) as f64;
                 let origin = pieces.first().map(|p| p.start_ticks).unwrap_or(0);
                 let t = origin + (t_secs * ts) as i64;
@@ -602,7 +602,7 @@ impl HlsEngine {
     pub fn segment_count(&self, asset: &Asset, plan: &PlaybackPlan, r: &Rendition) -> usize {
         match r {
             Rendition::Video if VideoTarget::from_op(&plan.video).is_some() => {
-                self.inner.video.pieces(asset).len()
+                self.inner.video.piece_plan(asset).len()
             }
             Rendition::Subtitle(_) => 0,
             _ => asset.segments.len(),

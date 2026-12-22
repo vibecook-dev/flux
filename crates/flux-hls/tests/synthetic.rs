@@ -490,6 +490,20 @@ async fn warm_starts_at_the_piece_a_resume_asks_for() {
         engine.segment_at(&asset, &plan, &Rendition::Video, t) as usize,
         vn
     );
+    let timeline = engine.cache_usage().video_segments;
+    assert_eq!(timeline.0, 1);
+    assert!(timeline.1 > 0);
+    assert_eq!(
+        engine.segment_count(&asset, &plan, &Rendition::Video),
+        pieces.len()
+    );
+    assert_eq!(
+        engine.media_playlist(&asset, &plan, &Rendition::Video).unwrap(),
+        flux_hls::playlist::pieces_playlist(&pieces, asset.segments.timescale)
+    );
+    assert_eq!(engine.cache_usage().video_segments, timeline);
+    assert_eq!(engine.trim().video_segments, timeline);
+    assert_eq!(engine.cache_usage().video_segments.0, 0);
     assert!(flux_hls::vtranscode::first_piece_of(&pieces, seg) > vn);
     engine.warm(&asset, &plan, t);
     let t0 = std::time::Instant::now();
