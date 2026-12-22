@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { allLibraries, mergeSorted, settledPrefix } from './space-list';
-import type { ItemSummary, Library } from './types';
+import { allLibraries, createSpaceMerge } from './space-list';
+import { LIBRARY_SORTS, type ItemSummary, type Library, type LibrarySort } from './types';
 
 const MIN = 60 * 1000;
 
@@ -21,6 +21,9 @@ const it0 = (id: number, title: string, year: number | null, added = 0, duration
   added_at: added,
   duration_ms: duration,
 });
+
+const source = (items: ItemSummary[], done = true) => ({ items, done, generation: 0 });
+const mergeSorted = (lists: ItemSummary[][], sort: LibrarySort) => createSpaceMerge(sort)(lists.map((items) => source(items)));
 
 describe('mergeSorted', () => {
   it('merges per-library lists in the server order (articles ignored)', () => {
@@ -65,19 +68,53 @@ describe('allLibraries', () => {
   });
 });
 
-describe('settledPrefix', () => {
-  it('holds back titles that a library still loading could come before', () => {
-    const done = { items: [it0(1, 'Alien', 1979), it0(2, 'Zodiac', 2007)], done: true };
-    const loading = { items: [it0(3, 'Heat', 1995)], done: false };
-    const merged = mergeSorted([done.items, loading.items], 'title');
-    expect(settledPrefix(merged, [done, loading], 'title').map((i) => i.title)).toEqual(['Alien', 'Heat']);
+describe('incremental merge', () => {
+  it('waits for every first page and stops before an unknown head, even for ties', () => {
+    const merge = createSpaceMerge('title');
+    const a = source([it0(1, 'Alien', 1979)], false);
+    const b = source([], false);
+    expect(merge([a, b])).toEqual([]);
+    b.items = [it0(2, 'Alien', 1979), it0(3, 'Zodiac', 2007)];
+    const first = merge([a, b]);
+    expect(first.map((i) => i.id)).toEqual([1]);
+    b.done = true;
+    expect(merge([a, b])).toBe(first);
+    a.items = [...a.items, it0(4, 'Alien', 1979), it0(5, 'Heat', 1995)];
+    expect(merge([a, b]).map((i) => i.id)).toEqual([1, 4, 2, 5]);
+    a.done = true;
+    const last = merge([a, b]);
+    expect(last.map((i) => i.id)).toEqual([1, 4, 2, 5, 3]);
+    expect(merge([a, b])).toBe(last);
+    expect(first.map((i) => i.id)).toEqual([1]);
   });
 
-  it('shows nothing until every list has a first page, and everything once all are done', () => {
-    const a = { items: [it0(1, 'Alien', 1979)], done: false };
-    const b = { items: [] as ReturnType<typeof it0>[], done: false };
-    expect(settledPrefix(mergeSorted([a.items, b.items], 'title'), [a, b], 'title')).toEqual([]);
-    const merged = mergeSorted([a.items], 'title');
-    expect(settledPrefix(merged, [{ ...a, done: true }], 'title')).toBe(merged);
+  it('resets consumed positions for a refreshed page, reordered lists or a new source', () => {
+    const merge = createSpaceMerge('title');
+    const a = source([it0(1, 'Alien', 1979)]);
+    const b = source([it0(2, 'Heat', 1995)]);
+    expect(merge([a, b]).map((i) => i.id)).toEqual([1, 2]);
+    a.generation++;
+    a.items = [it0(3, 'Heat', 1995)];
+    expect(merge([a, b]).map((i) => i.id)).toEqual([3, 2]);
+    expect(merge([b, a]).map((i) => i.id)).toEqual([2, 3]);
+    expect(merge([b, source([])])).toEqual(b.items);
+    expect(merge([a])).toBe(a.items);
+    expect(merge([])).toEqual([]);
+  });
+
+  it.each(LIBRARY_SORTS)('emits immutable prefixes of the complete %s order as pages arrive', (sort) => {
+    const merge = createSpaceMerge(sort);
+    const lists = [source([], false), source([], false), source([], false)];
+    const ranked = Array.from({ length: 30 }, (_, i) => it0(i + 1, `Film ${100 + i}`, 1950 + i, i, i * MIN));
+    const expected = sort.startsWith('-') ? ranked.reverse() : ranked;
+    const pages = lists.map((_, k) => expected.filter((_, i) => i % lists.length === k));
+    for (const k of [1, 2, 0, 2, 0, 1, 1, 0, 2]) {
+      const list = lists[k];
+      list.items = list.items.concat(pages[k].splice(0, 4));
+      list.done = pages[k].length === 0;
+      const visible = merge(lists);
+      expect(visible).toEqual(expected.slice(0, visible.length));
+    }
+    expect(merge(lists)).toEqual(expected);
   });
 });

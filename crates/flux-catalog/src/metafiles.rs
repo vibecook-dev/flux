@@ -8,7 +8,7 @@
 //! - `flux.json` and `movie.nfo` in a film's own folder describe the film;
 //! - `flux.json` and `tvshow.nfo` in a show's folder describe the show.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use flux_core::agent::{FileFix, Link, Sidecar, SIDECAR};
 use flux_core::api::Id;
@@ -94,39 +94,96 @@ fn in_dir(c: &Connection, root_id: Id, dir: &str) -> Result<Vec<(String, String)
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The metadata files that describe the video at `rel_path` of a root, or
-/// the film or show it belongs to (`show_folder`: an episode's show folder,
-/// root-relative), with what each describes: the video's own first.
+/// A scan can import thousands of metadata files in one directory. Keep
+/// names (never the parsed contents) just for the current writer batch.
+#[derive(Default)]
+struct Listings {
+    roots: HashMap<Id, HashMap<String, Directory>>,
+}
+
+#[derive(Default)]
+struct Directory {
+    by_stem: HashMap<String, Vec<(String, String)>>,
+    // These may also name a video literally called "movie" or "tvshow".
+    shared: Vec<(String, String)>,
+}
+
+fn meta_stem(lower: &str) -> &str {
+    lower
+        .strip_suffix(".flux.json")
+        .or_else(|| lower.strip_suffix(".nfo"))
+        .unwrap_or(lower)
+}
+
+impl Listings {
+    fn directory(&mut self, c: &Connection, root: Id, dir: &str) -> Result<&Directory> {
+        let dirs = self.roots.entry(root).or_default();
+        if !dirs.contains_key(dir) {
+            let mut index = Directory::default();
+            for row in in_dir(c, root, dir)? {
+                let name = name_of(&row.0).to_ascii_lowercase();
+                match name.as_str() {
+                    "movie.nfo" | "tvshow.nfo" | "flux.json" => index.shared.push(row),
+                    _ => index
+                        .by_stem
+                        .entry(meta_stem(&name).to_owned())
+                        .or_default()
+                        .push(row),
+                }
+            }
+            dirs.insert(dir.to_owned(), index);
+        }
+        Ok(&dirs[dir])
+    }
+
+    fn for_video(
+        &mut self,
+        c: &Connection,
+        root_id: Id,
+        rel_path: &str,
+        show_folder: Option<&str>,
+    ) -> Result<Vec<(String, String, Scope)>> {
+        let dir = dir_of(rel_path);
+        let stem = stem_of(name_of(rel_path)).to_ascii_lowercase();
+        let index = self.directory(c, root_id, dir)?;
+        let mut out = Vec::new();
+        for (rel, format) in index
+            .by_stem
+            .get(&stem)
+            .into_iter()
+            .flatten()
+            .chain(&index.shared)
+        {
+            match scope_beside(name_of(rel), &stem) {
+                Some(Scope::Video) => out.push((rel.clone(), format.clone(), Scope::Video)),
+                Some(Scope::Folder) if !dir.is_empty() && show_folder.is_none() => {
+                    out.push((rel.clone(), format.clone(), Scope::Folder))
+                }
+                _ => {}
+            }
+        }
+        if let Some(show) = show_folder.filter(|s| !s.is_empty()) {
+            for (rel, format) in &self.directory(c, root_id, show)?.shared {
+                let name = name_of(rel);
+                if name.eq_ignore_ascii_case("tvshow.nfo") || name.eq_ignore_ascii_case("flux.json") {
+                    out.push((rel.clone(), format.clone(), Scope::Show));
+                }
+            }
+        }
+        // Keep the old SQL rel_path order for equal-scope/format ties.
+        out.sort_by(|(a, af, sa), (b, bf, sb)| (sa, af != FLUX, a).cmp(&(sb, bf != FLUX, b)));
+        Ok(out)
+    }
+}
+
+/// The metadata files that describe a video, with the video's own first.
 pub fn for_video(
     c: &Connection,
     root_id: Id,
     rel_path: &str,
     show_folder: Option<&str>,
 ) -> Result<Vec<(String, String, Scope)>> {
-    let dir = dir_of(rel_path);
-    let stem = stem_of(name_of(rel_path));
-    let mut out = Vec::new();
-    for (rel, format) in in_dir(c, root_id, dir)? {
-        match scope_beside(name_of(&rel), stem) {
-            Some(Scope::Video) => out.push((rel, format, Scope::Video)),
-            // A film's folder file, only in a folder of its own (not the
-            // library folder itself) and not for an episode.
-            Some(Scope::Folder) if !dir.is_empty() && show_folder.is_none() => {
-                out.push((rel, format, Scope::Folder))
-            }
-            _ => {}
-        }
-    }
-    if let Some(show) = show_folder.filter(|s| !s.is_empty()) {
-        for (rel, format) in in_dir(c, root_id, show)? {
-            let lower = name_of(&rel).to_ascii_lowercase();
-            if lower == "tvshow.nfo" || lower == "flux.json" {
-                out.push((rel, format, Scope::Show));
-            }
-        }
-    }
-    out.sort_by_key(|(_, f, s)| (*s, f.as_str() != FLUX));
-    Ok(out)
+    Listings::default().for_video(c, root_id, rel_path, show_folder)
 }
 
 /// The metadata files beside the file `file_id` (root-relative paths), as
@@ -697,48 +754,53 @@ pub fn load_snapshot(
     Ok(map)
 }
 
-/// The video files (catalog ids) a metadata file at `rel` describes.
-fn described(c: &Connection, root_id: Id, rel: &str) -> Result<Vec<Id>> {
-    let dir = dir_of(rel);
-    let name = name_of(rel).to_ascii_lowercase();
-    let mut out = Vec::new();
-    let in_dir = |d: &str| -> Result<Vec<(Id, String)>> {
-        let (lo, hi) = (
-            if d.is_empty() {
-                String::new()
-            } else {
-                format!("{d}/")
-            },
-            if d.is_empty() {
-                "\u{10ffff}".to_string()
-            } else {
-                format!("{d}0")
-            },
-        );
-        let mut stmt = c.prepare_cached(
-            "SELECT id, rel_path FROM file WHERE root_id = ?1 AND rel_path >= ?2 AND rel_path < ?3 AND asset_id IS NOT NULL",
-        )?;
-        let rows = stmt.query_map(params![root_id, lo, hi], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    };
-    if name == "tvshow.nfo" || name == "flux.json" || name == "movie.nfo" {
-        // A folder's: every video below it (a film's own folder, a show's).
-        if dir.is_empty() {
-            return Ok(out);
-        }
-        for (id, _) in in_dir(dir)? {
-            out.push(id);
-        }
-        return Ok(out);
+/// A folder sidecar applies to the entire subtree. Named sidecars apply
+/// only to matching stems in the exact directory. Scan each range once,
+/// including when a change and a removal refer to the same video.
+fn described<'a>(c: &Connection, root_id: Id, paths: impl Iterator<Item = &'a str>) -> Result<BTreeSet<Id>> {
+    #[derive(Default)]
+    struct Targets {
+        subtree: bool,
+        stems: HashSet<String>,
     }
-    let stem = name
-        .strip_suffix(".flux.json")
-        .or_else(|| name.strip_suffix(".nfo"))
-        .unwrap_or(&name)
-        .to_string();
-    for (id, path) in in_dir(dir)? {
-        if dir_of(&path) == dir && stem_of(name_of(&path)).to_ascii_lowercase() == stem {
-            out.push(id);
+    let mut dirs: HashMap<&str, Targets> = HashMap::new();
+    for rel in paths {
+        let dir = dir_of(rel);
+        let name = name_of(rel).to_ascii_lowercase();
+        if matches!(name.as_str(), "tvshow.nfo" | "flux.json" | "movie.nfo") {
+            if !dir.is_empty() {
+                dirs.entry(dir).or_default().subtree = true;
+            }
+        } else {
+            dirs.entry(dir)
+                .or_default()
+                .stems
+                .insert(meta_stem(&name).to_owned());
+        }
+    }
+    let mut out = BTreeSet::new();
+    let mut stmt = c.prepare_cached(
+        "SELECT id, rel_path FROM file WHERE root_id = ?1 AND rel_path >= ?2 AND rel_path < ?3 AND asset_id IS NOT NULL",
+    )?;
+    for (dir, targets) in dirs {
+        let (lo, hi) = if dir.is_empty() {
+            (String::new(), "\u{10ffff}".to_string())
+        } else {
+            (format!("{dir}/"), format!("{dir}0"))
+        };
+        let mut rows = stmt.query(params![root_id, lo, hi])?;
+        while let Some(row) = rows.next()? {
+            if !targets.subtree {
+                let path: String = row.get(1)?;
+                if dir_of(&path) != dir
+                    || !targets
+                        .stems
+                        .contains(&stem_of(name_of(&path)).to_ascii_lowercase())
+                {
+                    continue;
+                }
+            }
+            out.insert(row.get(0)?);
         }
     }
     Ok(out)
@@ -755,7 +817,11 @@ pub fn sync(
     now: i64,
     jobs: u32,
 ) -> Result<crate::model::ApplyOutcome> {
-    let mut files: BTreeSet<Id> = BTreeSet::new();
+    let paths = upserts
+        .iter()
+        .map(|f| f.rel_path.as_str())
+        .chain(removed.iter().map(String::as_str));
+    let files = described(c, root_id, paths)?;
     for f in upserts {
         c.prepare_cached(
             "INSERT INTO meta_file(root_id, rel_path, dir, format, size, mtime_ns, content, error)
@@ -773,10 +839,8 @@ pub fn sync(
             f.content.as_ref().map(serde_json::to_string).transpose()?,
             f.error,
         ])?;
-        files.extend(described(c, root_id, &f.rel_path)?);
     }
     for rel in removed {
-        files.extend(described(c, root_id, rel)?);
         c.prepare_cached("DELETE FROM meta_file WHERE root_id = ?1 AND rel_path = ?2")?
             .execute(params![root_id, rel])?;
     }
@@ -793,10 +857,11 @@ pub(crate) fn apply_files(
     jobs: u32,
 ) -> Result<crate::model::ApplyOutcome> {
     let mut out = crate::model::ApplyOutcome::default();
+    let mut listings = Listings::default();
     // Fixes a `.flux.json` gives its video.
     let mut refix: Vec<(Id, Option<FileFix>)> = Vec::new();
     for &file in files {
-        let wanted = video_fix(c, file)?;
+        let wanted = video_fix(c, &mut listings, file)?;
         let current = crate::fixes::get(c, file)?;
         match (&current, &wanted) {
             // A fix a person or an agent set stays.
@@ -847,8 +912,10 @@ pub(crate) fn apply_files(
             items.insert(top);
         }
     }
+    // items is already unique. Only the preceding fixes could duplicate it.
+    let already_updated: HashSet<Id> = out.items_updated.iter().copied().collect();
     for item in items {
-        if apply_item(c, item, now, jobs)? && !out.items_updated.contains(&item) {
+        if apply_item(c, &mut listings, item, now, jobs)? && !already_updated.contains(&item) {
             out.items_updated.push(item);
         }
     }
@@ -856,7 +923,7 @@ pub(crate) fn apply_files(
 }
 
 /// The fix the video's own `.flux.json` gives it.
-fn video_fix(c: &Connection, file: Id) -> Result<Option<FileFix>> {
+fn video_fix(c: &Connection, listings: &mut Listings, file: Id) -> Result<Option<FileFix>> {
     let Some((root, rel)): Option<(Id, String)> = c
         .prepare_cached("SELECT root_id, rel_path FROM file WHERE id = ?1")?
         .query_row([file], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -864,7 +931,7 @@ fn video_fix(c: &Connection, file: Id) -> Result<Option<FileFix>> {
     else {
         return Ok(None);
     };
-    for (path, format, scope) in for_video(c, root, &rel, None)? {
+    for (path, format, scope) in listings.for_video(c, root, &rel, None)? {
         if scope == Scope::Video && format == FLUX {
             if let Some(content) = content_of(c, root, &path)? {
                 return Ok(content.fix);
@@ -898,7 +965,7 @@ type Fact = (String, Value, String, Vec<Link>, Option<String>);
 
 /// Facts for `item` from the metadata files that describe it, each with the
 /// file's kind, its sources and who wrote it; the most specific first.
-fn facts_for(c: &Connection, item: Id) -> Result<Vec<Fact>> {
+fn facts_for(c: &Connection, listings: &mut Listings, item: Id) -> Result<Vec<Fact>> {
     let head: Option<(String, Option<i64>, Option<i64>)> = c
         .prepare_cached(
             "SELECT i.kind, (SELECT season_number FROM item WHERE id = i.parent_id), i.episode_number
@@ -928,7 +995,7 @@ fn facts_for(c: &Connection, item: Id) -> Result<Vec<Fact>> {
         let show = matches!(kind.as_str(), "show" | "episode")
             .then(|| show_dir(rel))
             .flatten();
-        for (path, format, scope) in for_video(c, *root, rel, show.as_deref())? {
+        for (path, format, scope) in listings.for_video(c, *root, rel, show.as_deref())? {
             let fits = match kind.as_str() {
                 "show" => scope == Scope::Show,
                 "episode" => scope == Scope::Video || scope == Scope::Show,
@@ -986,11 +1053,11 @@ fn facts_for(c: &Connection, item: Id) -> Result<Vec<Fact>> {
 /// person or an agent set counts more ([`fields::rank`]); a fact a file
 /// gave earlier and no longer gives is handed back to flux (its value
 /// stays). Returns whether anything changed.
-pub(crate) fn apply_item(c: &Connection, item: Id, now: i64, jobs: u32) -> Result<bool> {
+fn apply_item(c: &Connection, listings: &mut Listings, item: Id, now: i64, jobs: u32) -> Result<bool> {
     let Some(cur) = fields::read(c, item)? else {
         return Ok(false);
     };
-    let facts = facts_for(c, item)?;
+    let facts = facts_for(c, listings, item)?;
     let mut changed = false;
     let mut given: BTreeSet<String> = BTreeSet::new();
     let mut retitled = false;
@@ -1069,8 +1136,9 @@ pub(crate) fn apply_new_items(
         return Ok(Vec::new());
     }
     let mut changed = Vec::new();
+    let mut listings = Listings::default();
     for &i in items {
-        if apply_item(c, i, now, jobs)? {
+        if apply_item(c, &mut listings, i, now, jobs)? {
             changed.push(i);
         }
     }

@@ -7,8 +7,7 @@
  */
 import { useMemo, useState } from 'react';
 import { op, OpFailure, type AgentItemDetail, type CastMember, type EditOutput, type Fields, type Link } from '../api/agent';
-import { invalidateQueries } from '../api/query';
-import { keys } from '../api/queries';
+import { invalidateChanges, invalidateItem } from '../api/queries';
 import type { Id, ItemKind } from '../api/types';
 import { Icon } from '../components/Icon';
 import about from './ItemAbout.module.css';
@@ -132,9 +131,8 @@ export function EditDetails({ id, kind, facts, propose, onDone }: { id: Id; kind
         const r = out.items[0];
         const n = r?.changed.length ?? 0;
         setRefused((r?.refused ?? []).map((x) => `${x.field}: ${x.reason}`));
-        invalidateQueries(keys.facts(id));
-        invalidateQueries(keys.item(id));
-        invalidateQueries(keys.changes);
+        invalidateItem(id);
+        invalidateChanges();
         if (!r?.refused.length) {
           onDone(n === 0 ? 'Nothing changed.' : propose ? `Proposed ${n} change${n === 1 ? '' : 's'} for an Owner or Admin.` : `Saved ${n} change${n === 1 ? '' : 's'}. Undo it in Agents & changes.`);
         }

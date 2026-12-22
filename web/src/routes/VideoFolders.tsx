@@ -4,12 +4,11 @@
  * by name, date or length. Folders are links (Back goes up again); sort and filter
  * live in the query string like the library grid's.
  */
-import { useDeferredValue, useEffect, useRef } from 'react';
+import { useDeferredValue, useRef } from 'react';
 import { Link } from '../app/Link';
 import { setQuery } from '../app/router';
 import { guardRefusal } from '../api/client';
-import { subscribeEvents } from '../api/events';
-import { refreshFolders, useFolderList } from '../api/folder-list';
+import { useFolderList } from '../api/folder-list';
 import { breadcrumbs, FOLDER_SORT_LABELS, folderHref, parseFolderSort } from '../api/folders';
 import { foldForSearch, formatCount } from '../api/format';
 import { FOLDER_SORTS, type Library } from '../api/types';
@@ -27,23 +26,6 @@ export function VideoFolders({ lib, query }: { lib: Library; query: URLSearchPar
   const deferredText = useDeferredValue(text);
   const list = useFolderList(lib.id, folder, sort);
   const grid = useRef<VirtualGridHandle>(null);
-
-  // Live updates: a running scan's new videos appear without a reload.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const unsub = subscribeEvents((e) => {
-      if (e.type === 'items_changed' && e.library_id === lib.id && !timer) {
-        timer = setTimeout(() => {
-          timer = null;
-          refreshFolders(lib.id);
-        }, 1200);
-      }
-    });
-    return () => {
-      unsub();
-      if (timer) clearTimeout(timer);
-    };
-  }, [lib.id]);
 
   const needle = foldForSearch(deferredText.trim());
   const folders = needle ? list.folders.filter((f) => foldForSearch(f.name).includes(needle)) : list.folders;

@@ -467,12 +467,12 @@ pub(crate) fn cross_root_source(ctx: &RootCtx, f: &FileFacts) -> Option<Expected
 
 /// flux-names with the directory's other file names as siblings.
 pub(crate) fn parse(rel: &str, name: &str, siblings: &[String], kind: LibraryKind) -> flux_core::NameGuess {
-    let sibs: Vec<&str> = siblings
-        .iter()
-        .map(String::as_str)
-        .filter(|s| *s != name)
-        .collect();
-    flux_names::parse(Path::new(rel), &sibs, kind)
+    let path = Path::new(rel);
+    let sibs = siblings.iter().map(String::as_str).filter(|s| *s != name);
+    if kind == LibraryKind::Videos {
+        return flux_names::parse_video(path, sibs);
+    }
+    flux_names::parse(path, &sibs.collect::<Vec<_>>(), kind)
 }
 
 type FfJob = Box<dyn FnOnce() + Send + 'static>;

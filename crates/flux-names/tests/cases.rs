@@ -975,6 +975,18 @@ fn mixed(path: &str, siblings: &[&str]) -> NameGuess {
 }
 
 #[test]
+fn videos_only_read_siblings_until_a_stack_is_proven() {
+    let unexpected = || -> Option<&'static str> { panic!("unexpected sibling lookup") };
+    let g = flux_names::parse_video(Path::new("Trip/IMG_0123.mov"), std::iter::from_fn(unexpected));
+    assert_eq!(g.title.as_deref(), Some("IMG 0123"));
+    let siblings = ["Trip part2.srt", "Trip part1.mp4", "Trip part2.MOV"]
+        .into_iter()
+        .chain(std::iter::from_fn(unexpected));
+    let g = flux_names::parse_video(Path::new("Trip part1.mp4"), siblings);
+    assert_eq!((g.title.as_deref(), g.part), (Some("Trip"), Some(1)));
+}
+
+#[test]
 fn a_videos_library_keeps_every_file_its_own_video() {
     let g = videos("Holiday 2019/IMG_1234.MOV", &["IMG_1235.MOV"]);
     assert_eq!(

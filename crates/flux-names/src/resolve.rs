@@ -310,7 +310,7 @@ fn components(rel_path: &Path) -> Vec<String> {
 }
 
 /// A file of a videos library ([`LibraryKind::Videos`]: home videos,
-/// clips): its own item, titled after the file ([`display_stem`]). Only a
+/// clips): its own item, titled after the file. Only a
 /// true multi-part stack, a part number after `cd`, `disc`, `disk`, `dvd`,
 /// `part` or `pt` (`Clip part1` + `Clip part2` side by side, Plex's
 /// stacking words), reads as parts of one item. A last letter does not:
@@ -319,7 +319,10 @@ fn components(rel_path: &Path) -> Vec<String> {
 /// on its own. Nothing else in the path means anything: no movie or show
 /// structure, no extras or sample folders, no years or ids, and no fallback
 /// parser.
-pub(crate) fn video(rel_path: &Path, siblings: &[&str]) -> NameGuess {
+///
+/// Pass sibling filenames lazily. Only a candidate part needs to examine
+/// other files, which keeps ordinary camera folders linear in file count.
+pub fn parse_video<'a>(rel_path: &Path, siblings: impl Iterator<Item = &'a str>) -> NameGuess {
     let mut g = NameGuess::unknown();
     let comps = components(rel_path);
     let Some(file) = comps.last() else {
@@ -327,12 +330,8 @@ pub(crate) fn video(rel_path: &Path, siblings: &[&str]) -> NameGuess {
         return g;
     };
     let stem = split_ext(file).0.trim();
-    let videos: Vec<&str> = siblings
-        .iter()
-        .copied()
-        .filter(|s| split_ext(s).1.is_some_and(crate::is_video_ext))
-        .collect();
-    let (title_of, part) = match STACK_RE.captures(stem).filter(|_| stack_evidence(stem, &videos)) {
+    let videos = siblings.filter(|s| split_ext(s).1.is_some_and(crate::is_video_ext));
+    let (title_of, part) = match STACK_RE.captures(stem).filter(|c| matching_part(c, videos)) {
         Some(c) => match (c.get(1), c[2].parse::<u8>()) {
             (Some(prefix), Ok(n)) if n > 0 && !norm_key(prefix.as_str()).is_empty() => {
                 (prefix.as_str(), Some(n))
@@ -728,12 +727,15 @@ fn split_suffix(stem: &str) -> (Option<Suffix>, &str) {
 /// `true` when a sibling differs from this stem only in its part number
 /// (names compared in NFC).
 fn stack_evidence(stem: &str, siblings: &[&str]) -> bool {
-    let Some(c) = STACK_RE.captures(stem) else {
-        return false;
-    };
+    STACK_RE
+        .captures(stem)
+        .is_some_and(|c| matching_part(&c, siblings.iter().copied()))
+}
+
+fn matching_part<'a>(c: &regex::Captures<'_>, mut siblings: impl Iterator<Item = &'a str>) -> bool {
     let prefix = nfc(&c[1]).to_lowercase();
     let num = &c[2];
-    siblings.iter().any(|sib| {
+    siblings.any(|sib| {
         let (s, _) = split_ext(sib);
         STACK_RE
             .captures(s)

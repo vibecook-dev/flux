@@ -20,7 +20,7 @@ import { api } from '../api/client';
 import { keys, recallSummary, rememberSummaries, useChildren, useFacts, useItem } from '../api/queries';
 import { refreshFolders } from '../api/folder-list';
 import { refreshLibrary } from '../api/library-list';
-import { invalidateQueries, useQuery } from '../api/query';
+import { invalidateQueries, invalidateQuery, useQuery } from '../api/query';
 import { assetFacts, audioLabel, subtitleChoices, subtitleFileLabel, subtitleLabel, versionNames, videoLabel } from '../api/tracks';
 import type { AssetInfo, ItemDetail, ItemSummary, PlanPreview, Track } from '../api/types';
 import { useCaps } from '../caps/useCaps';
@@ -680,7 +680,7 @@ export default function Item({ params, query }: RouteProps) {
                   // Progress shows on this page, the season list, Home, every library grid and folder.
                   void q.refetch();
                   invalidateQueries('children:');
-                  invalidateQueries(keys.home);
+                  invalidateQuery(keys.home);
                   refreshLibrary();
                   refreshFolders();
                 }}

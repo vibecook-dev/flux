@@ -6,6 +6,7 @@
 //! Tokio's blocking pool.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -48,9 +49,14 @@ pub struct SourceFrame {
 }
 
 /// An indexed, segment-addressable media file.
+///
+/// Timing tables are fixed for one preparation. Use [`Asset::with_index`]
+/// after editing an index so derived transcode plans are rebuilt too.
 pub struct Asset {
     pub index: PlaybackIndex,
     pub segments: SegmentPlan,
+    /// Distinguishes separate preparations even for the same file and mtime.
+    pub(crate) preparation_id: u64,
     source: Arc<Source>,
     /// MP4 only: expanded sample tables, parallel to `index.tracks`.
     mp4: Vec<Mp4Samples>,
@@ -136,7 +142,9 @@ impl Asset {
                 .collect(),
             Layout::Matroska(_) | Layout::External(_) | Layout::Ts(_) => Vec::new(),
         };
+        static NEXT_PREPARATION: AtomicU64 = AtomicU64::new(0);
         Ok(Asset {
+            preparation_id: NEXT_PREPARATION.fetch_add(1, Ordering::Relaxed),
             index,
             segments,
             source,

@@ -135,9 +135,7 @@ export function Shell({ loc }: { loc: Location }) {
   const text = useDeferredValue(space.text);
   const visible = useMemo(
     () => visibleItems(list.items, { show: space.show, text, sort: space.sort }),
-    // list.version tracks list.items
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [list.version, list.items, space.show, text, space.sort],
+    [list.items, space.show, text, space.sort],
   );
   const filtering = space.show !== 'all' || text.trim() !== '';
   const total = filtering ? visible.length : Math.max(list.total ?? list.items.length, list.items.length);
