@@ -48,7 +48,8 @@ would remove this step.
    (`.github/dependabot.yml`): bumps of what ships (cargo crates in the
    workspace, npm production dependencies, the Docker base image) are
    `fix(deps):`; npm development dependencies are `chore(deps-dev):`,
-   `web/scripts/golden-rs` (a dev tool, not shipped) `chore(deps):` and
+   `web/scripts/golden-rs` (a dev tool, not shipped) and the Fire TV
+   client's Gradle dependencies (built from source) `chore(deps):` and
    GitHub Actions `ci(deps):`. Dependabot counts every cargo dependency as
    a production one, so workspace dev-dependency bumps are `fix(deps):`
    too.
@@ -533,6 +534,7 @@ release dry run and the release.
 | Rust toolchain for CI and releases | `RUST_TOOLCHAIN` in `.github/workflows/ci.yml`, `build.yml` and `release-please.yml`. Bump them in one PR and fix new lints there. |
 | MSRV | `rust-version` in `Cargo.toml`; the `MSRV` job reads it. Raise it when a dependency needs a newer Rust. |
 | Node and pnpm | Node in `ci.yml`/`build.yml` (`node-version`); pnpm from `web/package.json` `packageManager`. |
+| Fire TV toolchain | Kotlin and the libraries in `firetv/gradle/libs.versions.toml`. Gradle in `firetv/gradle/wrapper/gradle-wrapper.properties`: change the version and `distributionSha256Sum` together, then run `./gradlew wrapper` in `firetv/` to update the scripts and the jar. |
 | Action versions | Every action is pinned to a commit SHA with its version in a comment. Update the SHA and the comment together. |
 | Caches | Only `ci.yml` uses caches (Rust and pnpm). `build.yml` and `.github/actions/flux-image` use none, because what they build is published (releases and `:edge`): a cache written by another run must not reach a release. Keep it that way. The image's arm64 layers pass from one job to the next within a run (artifact `image-layers-arm64`, kept 1 day); that is not a cache. |
 | cargo-deny, cargo-about, actionlint, hadolint | Versions (and checksums) in `ci.yml` and `build.yml`. |

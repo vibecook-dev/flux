@@ -11,6 +11,7 @@
 #   cargo (workspace), npm production, Docker  "fix(deps): …"        releases
 #   npm development                            "chore(deps-dev): …"  no release
 #   cargo in web/scripts/golden-rs (dev tool)  "chore(deps): …"      no release
+#   Gradle in firetv (built from source)       "chore(deps): …"      no release
 #   GitHub Actions                             "ci(deps): …"         no release
 #
 # A bare "deps: …" would make no release: release-please-config.json sets no
@@ -81,6 +82,25 @@ updates:
         update-types: [minor, patch]
       npm-development:
         dependency-type: development
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # The Fire TV client is built from source and isn't part of a release, so
+  # its bumps make none. Its two Gradle builds share one version catalog.
+  - package-ecosystem: gradle
+    directory: /firetv
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+    labels:
+      - dependencies
+    groups:
+      gradle:
         patterns: ["*"]
         update-types: [minor, patch]
 
