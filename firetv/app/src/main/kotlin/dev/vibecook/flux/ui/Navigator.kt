@@ -36,6 +36,9 @@ abstract class Page {
     /** Content has moved under the tab bar, which then hides it. */
     open val scrolled: Boolean get() = false
 
+    /** Scrolls back to the control marked `first`, which isn't there to take the focus while it is out of sight. */
+    internal open suspend fun toStart() = Unit
+
     @Composable
     abstract fun Content()
 }
@@ -86,6 +89,12 @@ fun PageHost(page: Page, content: @Composable BoxScope.() -> Unit = { page.Conte
     LaunchedEffect(page) {
         repeat(10) { withFrameNanos { } }
         opening = false
+    }
+    LaunchedEffect(page, page.seeksFocus) {
+        // The control that should get the focus is gone, for example after a refresh.
+        if (!page.seeksFocus) return@LaunchedEffect
+        repeat(10) { withFrameNanos { } }
+        page.toStart()
     }
     val refuseAndroid = Modifier.focusProperties {
         onEnter = { if (opening && requestedFocusDirection != FocusDirection.Enter) cancelFocusChange() }

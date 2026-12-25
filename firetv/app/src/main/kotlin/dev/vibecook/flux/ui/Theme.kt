@@ -36,7 +36,7 @@ object Type {
     val heading = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium)
     val body = TextStyle(fontSize = 15.sp, lineHeight = 22.sp)
     val label = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
-    val caption = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
+    val caption = TextStyle(fontSize = 14.sp, lineHeight = 18.sp)
 }
 
 /** What a TV may crop from the picture's edges, about 5 percent. */

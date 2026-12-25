@@ -41,6 +41,8 @@ class LibrariesPage(private val session: Session) : Page() {
 
     override val scrolled get() = grid.canScrollBackward
 
+    override suspend fun toStart() = grid.scrollToItem(0)
+
     @Composable
     override fun Content() = Loaded(libraries, session.catalogRevision to LocalModel.current.visits) { loaded ->
         if (loaded.isEmpty()) {
@@ -97,6 +99,8 @@ class ListingPage(
     private var query by mutableStateOf(Query(folders = library.kind == "videos", order, filter = null))
     private var results by mutableStateOf(Results(query))
     private val columns = if (library.kind == "videos") 4 else 6
+
+    override suspend fun toStart() = results.grid.scrollToItem(0)
 
     private inner class Results(val query: Query) {
         val grid = LazyGridState()

@@ -49,6 +49,11 @@ class Remote(private val compose: ComposeTestRule) {
         scenario!!.moveToState(Lifecycle.State.CREATED)
     }
 
+    /** Something lies over a part of the app. */
+    fun cover() {
+        scenario!!.moveToState(Lifecycle.State.STARTED)
+    }
+
     fun comeBack() {
         scenario!!.moveToState(Lifecycle.State.RESUMED)
     }

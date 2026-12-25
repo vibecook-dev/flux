@@ -31,7 +31,7 @@ sealed class FluxException(message: String) : Exception(message) {
     class InvalidResponse :
         FluxException("This server sent an unexpected response. Check the address and Flux version.")
 
-    class NotSaved : FluxException("This Fire TV couldn't save the server. Free up some storage, then connect again.")
+    class NotSaved : FluxException("This Fire TV couldn't save the change. Free up some storage, then try again.")
 
     class Http(val status: Int, val detail: String) : FluxException(
         when {
@@ -103,13 +103,12 @@ class FluxApi(val origin: HttpUrl, private val deviceKey: String? = null, privat
         decode(post("/api/v1/play", body, PlayBody.serializer(), patient), PlayResponse.serializer())
 
     /**
-     * Returns once the server has a whole subtitle file, which it then keeps.
-     * The first time it may have to collect the lines from all of the film.
+     * A whole subtitle file. The server may first have to collect the lines
+     * from all of the film.
      */
-    suspend fun awaitCaptions(path: String) {
+    suspend fun captions(path: String): String =
         // Media, so without the device key.
         send(Request.Builder().url(resourceUrl(path)).build(), patient)
-    }
 
     suspend fun reportProgress(sessionId: String, report: ProgressReport) {
         // The ID becomes a path segment.

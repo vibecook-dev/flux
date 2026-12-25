@@ -42,8 +42,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -68,10 +70,11 @@ fun FocusSurface(
     contentColor: Color = Palette.text,
     focusedScale: Float = 1.06f,
     enabled: Boolean = true,
+    role: Role = Role.Button,
     content: @Composable BoxScope.() -> Unit,
 ) = Surface(
     onClick = onClick,
-    modifier = modifier,
+    modifier = modifier.semantics { this.role = role },
     enabled = enabled,
     shape = ClickableSurfaceDefaults.shape(shape),
     colors = ClickableSurfaceDefaults.colors(
@@ -250,7 +253,7 @@ private fun ChoiceRow(choice: Choice<*>, selected: Boolean, modifier: Modifier, 
     FocusSurface(
         onClick,
         modifier.fillMaxWidth().padding(vertical = 4.dp).semantics { this.selected = selected },
-        focusedScale = 1f,
+        focusedScale = 1f, role = Role.RadioButton,
     ) {
         Row(
             Modifier.heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 8.dp),

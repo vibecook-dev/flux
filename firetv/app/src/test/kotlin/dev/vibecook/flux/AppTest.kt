@@ -6,8 +6,10 @@ import android.view.KeyEvent.KEYCODE_DPAD_CENTER
 import android.view.KeyEvent.KEYCODE_DPAD_DOWN
 import android.view.KeyEvent.KEYCODE_DPAD_RIGHT
 import android.view.KeyEvent.KEYCODE_DPAD_UP
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
@@ -83,7 +85,7 @@ class AppTest {
         folder.deleteRecursively()
         folder.writeText("Not a folder")
         connectTo(flux.address)
-        tv.waitFor(hasText("couldn't save the server", substring = true))
+        tv.waitFor(hasText("couldn't save the change", substring = true))
         assertEquals(null, savedOrigin)
 
         folder.delete()
@@ -221,6 +223,47 @@ class AppTest {
         tv.waitFor(hasText("No titles yet"))
         tv.waitForFocus(hasText("Sort", substring = true))
         assertFalse(tv.has(title("Solstice")))
+    }
+
+    @Test
+    fun homeGoesBackToItsStartWhenTheFocusedCardIsGone() {
+        openHome()
+        tv.press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_DOWN)
+        tv.waitForFocus(title("Afterglow"))
+        tv.leave()
+        flux.lastRow = 5
+        tv.waitFrames(5)
+        tv.comeBack()
+        tv.waitUntil("the card to go") { !tv.has(title("Afterglow")) }
+        tv.waitForFocus(hasText("Play"))
+    }
+
+    @Test
+    fun saysWhenTheServerCannotBeForgotten() {
+        openHome()
+        val folder = File(context.applicationInfo.dataDir, "shared_prefs")
+        folder.deleteRecursively()
+        folder.writeText("Not a folder")
+        tv.press(KEYCODE_DPAD_UP, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("Refresh"))
+        tv.press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("Cancel"))
+        tv.press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitFor(hasText("couldn't save the change", substring = true))
+        tv.waitForFocus(hasText("Forget server"))
+    }
+
+    @Test
+    fun aScreenReaderHearsTheEpisodeNumber() {
+        flux.started = listOf(1, 2).joinToString { number ->
+            """{"id":5$number,"title":"Night $number","parent_title":"Long Show","subtitle":"S1 E$number","kind":"episode","available":true,
+                "badges":[],"added_at":0,"duration_ms":3000000,
+                "progress":{"position_ms":600000,"duration_ms":3000000,"watched":false,"updated_at":0}}"""
+        }
+        tv.open(flux.address)
+        tv.waitForFocus(hasText("Resume"))
+        tv.press(KEYCODE_DPAD_DOWN)
+        tv.waitForFocus(hasContentDescription("Long Show, S1 E2, Night 2, 40m left") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
     }
 
     @Test

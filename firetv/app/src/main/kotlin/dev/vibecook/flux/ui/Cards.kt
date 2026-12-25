@@ -140,8 +140,9 @@ fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
 /** What a screen reader says for a card, which draws some of it as marks. */
 private val MediaItem.spoken: String
     get() = listOfNotNull(
-        parentTitle.takeIf { it != title }, title, caption, "Watched".takeIf { isWatched && resumeFraction == null },
-    ).joinToString(", ")
+        parentTitle.takeIf { it != title }, subtitle.takeIf { parentTitle != null }, title, caption,
+        "Watched".takeIf { isWatched && resumeFraction == null },
+    ).distinct().joinToString(", ")
 
 @Composable
 fun PosterCard(api: FluxApi, item: MediaItem, modifier: Modifier = Modifier, title: String = item.title, onClick: () -> Unit) =

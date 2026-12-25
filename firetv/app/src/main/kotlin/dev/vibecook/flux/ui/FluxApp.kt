@@ -31,6 +31,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -120,6 +121,7 @@ private fun TabBar(selected: Tab, page: Page, onSelect: (Tab) -> Unit) {
                 CircleShape,
                 color = if (tab == selected) Palette.panelHigh else Color.Transparent,
                 contentColor = if (tab == selected) Palette.text else Palette.textDim,
+                role = Role.Tab,
             ) { Text(tab.title, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Type.label) }
         }
     }

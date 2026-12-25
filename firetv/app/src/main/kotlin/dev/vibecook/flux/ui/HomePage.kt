@@ -68,6 +68,8 @@ class HomePage(private val session: Session) : Page() {
 
     override val scrolled get() = list.canScrollBackward
 
+    override suspend fun toStart() = list.scrollToItem(0)
+
     @Composable
     override fun Content() = Loaded(content, session.revision to LocalModel.current.visits) { loaded ->
         val featured = loaded.home.featured

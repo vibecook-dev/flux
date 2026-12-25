@@ -42,8 +42,9 @@ Anyone who can reach the LAN listener can browse and play media. Plain HTTP also
 
 ### Whose watch history
 
-- **With an address only**, the TV is anonymous. It shares one watch history with every other anonymous viewer.
-- **With an owner link**, the TV gets a watch history of its own, separate from the owner's. It also gets the role of the person who made the link, so it can manage the server through the API. Only do this on a TV you trust.
+- **With an address on your home network**, the TV is anonymous. It shares one watch history with every other anonymous viewer.
+- **With an owner link for that address**, the TV gets a watch history of its own, separate from the owner's. It also gets the role of the person who made the link, so it can manage the server through the API. Only do this on a TV you trust.
+- **Over Tailscale**, Flux knows the TV by the account its Tailscale app is signed in with, and the TV shares that account's watch history and role. With your own account it is an owner. An owner link changes nothing there.
 
 Create the link under **Libraries → Owner devices → Add a device** in the web client, or with `flux-server owner-link`. It works once, within 24 hours. It is long, so with ADB connected you can open the address field on the TV and type the link from your computer:
 
@@ -58,7 +59,7 @@ The app stores the address and device key in its private storage and leaves them
 - **Home** shows where to resume, the next episode and recently added titles. **Library** sorts and filters, and opens folders in video libraries. **Search** covers every library and matches the start of words.
 - Open a title to choose a version, audio track, subtitles or chapter.
 - While something plays, Left and Right skip ten seconds, and faster when held. Select pauses, and Up or Down shows the controls. The remote's play, pause, rewind and fast-forward buttons work whether or not the controls are showing.
-- The app tells the server which formats the TV can play. It streams the original file when the TV can play it, and otherwise asks the server to repackage or convert it. The player shows which one it got. Picture subtitles (PGS, VobSub) always need a conversion.
+- The app tells the server which formats the TV can play. It streams the original file when the TV can play it, and otherwise asks the server to repackage or convert it. The player shows which one it got. Picture subtitles need a conversion, except PGS tracks inside a film that plays directly: the player draws those itself.
 
 The app doesn't start the next episode by itself, match the TV's frame rate or download anything.
 
@@ -76,7 +77,7 @@ The app's tests open the whole app, press the remote's buttons and play a short 
 ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
 ```
 
-CI runs both. Another test plays from a real server. It needs Python 3, ffmpeg with libx264 and a Flux server executable:
+CI runs both. Another test plays from a real server. It needs Python 3, ffmpeg with libx264 and libx265, and a Flux server executable:
 
 ```sh
 python3 scripts/smoke-test.py /path/to/flux-server

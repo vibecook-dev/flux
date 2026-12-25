@@ -63,7 +63,7 @@ class FluxApiTest {
     fun mediaRequestsCarryNoKey() = runBlocking {
         respond { MockResponse(200, headersOf("Content-Type", "text/vtt"), "WEBVTT\n") }
         val api = FluxApi(server.url("/"), "key")
-        api.awaitCaptions("/media/1/subtitles/2.vtt")
+        assertEquals("WEBVTT\n", api.captions("/media/1/subtitles/2.vtt"))
         val request = server.takeRequest()
         assertEquals("/media/1/subtitles/2.vtt", request.url.encodedPath)
         assertNull(request.headers["X-Flux-Device"])

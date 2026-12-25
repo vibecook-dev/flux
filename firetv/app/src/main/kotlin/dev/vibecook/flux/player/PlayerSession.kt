@@ -1,6 +1,11 @@
 package dev.vibecook.flux.player
 
 import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.Uri
+import android.util.Base64
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem as PlayerItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -17,7 +23,10 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -33,6 +42,7 @@ import dev.vibecook.flux.core.Stream
 import dev.vibecook.flux.core.TrackMatcher
 import dev.vibecook.flux.core.open
 import dev.vibecook.flux.forScreen
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -90,12 +100,25 @@ class PlayerSession(
     private val audioAttributes =
         AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
 
+    /**
+     * Subtitle files by their address, as data: URIs. ExoPlayer reads a file
+     * again after most seeks, and the server forgets it after a few minutes.
+     */
+    private val captionFiles = ConcurrentHashMap<Uri, Uri>()
+
+    // The server can take a while to convert the first segment. Media needs no
+    // device key, so none is sent.
+    private val http = DefaultHttpDataSource.Factory().setReadTimeoutMs(30_000)
+    private val files = ResolvingDataSource.Factory(DefaultDataSource.Factory(context, http)) { spec ->
+        captionFiles[spec.uri]?.let(spec::withUri) ?: spec
+    }
+
+    // ExoPlayer's own limit can be more than a small stick lets the app have.
+    private val bufferBytes = minOf(DefaultLoadControl.DEFAULT_MUXED_BUFFER_SIZE.toLong(), Runtime.getRuntime().maxMemory() / 2).toInt()
+
     val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
-        .setMediaSourceFactory(
-            // The server can take a while to convert the first segment. Media
-            // needs no device key, so none is sent.
-            DefaultMediaSourceFactory(DefaultHttpDataSource.Factory().setReadTimeoutMs(30_000)),
-        )
+        .setMediaSourceFactory(DefaultMediaSourceFactory(files))
+        .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(bufferBytes).build())
         .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
         .setHandleAudioBecomingNoisy(true)
         .setSeekBackIncrementMs(SKIP_MS)
@@ -109,6 +132,20 @@ class PlayerSession(
     private var mediaSession: MediaSession? = null
     private var inFront = false
     private var closed = false
+
+    /** The film goes on once nothing covers the app any more. */
+    private var goesOn = false
+
+    /** It stopped for another app's sound. Alexa takes the sound before or after she covers the app. */
+    private var outplayed = false
+
+    /** A film without a screen stops. Android's "noisy" broadcast doesn't come while headphones are connected. */
+    private val outputs = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) {
+            if (removed.any { it.type == AudioDeviceInfo.TYPE_HDMI }) pause()
+        }
+    }
+    private val audio = this.context.getSystemService(AudioManager::class.java)
 
     private var details: MediaItem? = null
     private var opening: Job? = null
@@ -143,7 +180,6 @@ class PlayerSession(
     fun watchAgain() {
         if (state != State.Ended) return
         player.seekTo(0)
-        player.prepare() // Does nothing unless the app was in the background since the end.
         player.play()
     }
 
@@ -169,9 +205,28 @@ class PlayerSession(
         if (burned != null || !selectSubtitles(track)) open(stream?.route ?: Route.ORIGINAL)
     }
 
+    /** Pauses, also a film that would go on by itself. */
+    private fun pause() {
+        goesOn = false
+        player.pause()
+    }
+
+    /** Something lies over the app, such as Alexa. */
+    fun cover() {
+        if (closed) return
+        goesOn = state != State.Ended && (player.playWhenReady || outplayed)
+        player.pause()
+    }
+
+    fun uncover() {
+        if (goesOn) player.play()
+        goesOn = false
+    }
+
     /** The app is in the background: give the decoders back and keep the place. */
     fun suspend() {
         inFront = false
+        goesOn = false
         player.pause()
         player.stop()
         endSession()
@@ -180,13 +235,20 @@ class PlayerSession(
     fun resume() {
         if (closed) return
         inFront = true
-        if (mediaSession == null) mediaSession = MediaSession.Builder(context, player).build()
+        if (mediaSession == null) {
+            val commanded = object : ForwardingPlayer(player) {
+                override fun pause() = this@PlayerSession.pause()
+            }
+            mediaSession = MediaSession.Builder(context, commanded).build()
+            audio.registerAudioDeviceCallback(outputs, null)
+        }
         // Also a stream that opened in the meantime.
         val waiting = state == State.Playing || state == State.Opening
         if (waiting && player.mediaItemCount > 0 && player.playbackState == Player.STATE_IDLE) player.prepare()
     }
 
     private fun endSession() {
+        audio.unregisterAudioDeviceCallback(outputs)
         mediaSession?.release()
         mediaSession = null
     }
@@ -194,6 +256,7 @@ class PlayerSession(
     /** Reports the last position. The writer sends it after this session is gone. */
     fun close() {
         closed = true
+        goesOn = false
         opening?.cancel()
         captions?.cancel()
         report(paused = true)
@@ -221,6 +284,7 @@ class PlayerSession(
         state = State.Opening
         player.stop()
         player.clearMediaItems()
+        captionFiles.clear()
         opening = scope.launch {
             try {
                 val item = details ?: api.item(summary.id).also { details = it }
@@ -246,7 +310,7 @@ class PlayerSession(
         if (response.isDirect) {
             item.setSubtitleConfigurations(
                 response.subtitles.map {
-                    PlayerItem.SubtitleConfiguration.Builder(api.resourceUrl(it.url).toString().toUri())
+                    PlayerItem.SubtitleConfiguration.Builder(address(it.url))
                         .setMimeType(MimeTypes.TEXT_VTT).setId(TrackMatcher.captionId(it.track))
                         .setLanguage(it.language).setLabel(it.label).build()
                 },
@@ -256,6 +320,8 @@ class PlayerSession(
         }
         return item.build()
     }
+
+    private fun address(path: String) = api.resourceUrl(path).toString().toUri()
 
     override fun onTracksChanged(tracks: Tracks) {
         val stream = stream ?: return
@@ -267,7 +333,8 @@ class PlayerSession(
             stepDown("This Fire TV can’t play this title.")
             return
         }
-        if (!selectAudio(request.audioTrack) && request.audioTrack != null) {
+        // Nor does it say that it plays another track than the server's choice, or none.
+        if (!selectAudio(request.audioTrack) && stream.response.plan.audio.isNotEmpty()) {
             stepDown("This audio track isn’t available. Choose another one.")
             return
         }
@@ -300,18 +367,20 @@ class PlayerSession(
         }
         captions?.cancel()
         subtitleTrack = track
-        val file = stream.response.subtitles.firstOrNull { stream.response.isDirect && it.track == track }
+        val file = stream.response.subtitles.firstOrNull { it.track == track }
         if (file == null) {
             showSubtitles(chosen)
             return true
         }
-        // ExoPlayer loads no more of the film until it has all of a subtitle
-        // file, which the server may first have to collect from the film. So
-        // the film plays on without subtitles until the server has the file.
+        // The server may first have to collect the lines from all of the film.
+        // ExoPlayer would load no more of an original file in the meantime, and
+        // give up on the subtitles of a converted one. So the film plays on
+        // without them until the whole file is here.
         showSubtitles(null)
         captions = scope.launch {
             try {
-                api.awaitCaptions(file.url)
+                val text = Base64.encodeToString(api.captions(file.url).encodeToByteArray(), Base64.NO_WRAP)
+                captionFiles[address(file.url)] = "data:${MimeTypes.TEXT_VTT};base64,$text".toUri()
                 showSubtitles(chosen)
             } catch (e: Exception) {
                 if (e.forScreen == null) throw e
@@ -364,13 +433,19 @@ class PlayerSession(
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         playing = playWhenReady
-        if (!playWhenReady) report()
+        outplayed = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+        if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) goesOn = false
+        // After a visit to the launcher, "play" alone would only play the end again.
+        if (playWhenReady) watchAgain() else report()
     }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         if (reason != Player.DISCONTINUITY_REASON_SEEK) return
         // The remote's Play button does this too, without the "Finished" screen.
-        if (state == State.Ended) state = State.Playing
+        if (state == State.Ended) {
+            state = State.Playing
+            player.prepare() // Does nothing unless the app was in the background since the end.
+        }
         report()
     }
 

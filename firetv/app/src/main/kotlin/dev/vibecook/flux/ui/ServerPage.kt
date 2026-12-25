@@ -59,6 +59,9 @@ class ServerPage(private val session: Session) : Page() {
                 FluxButton("Change server", Modifier.remembersFocus("change")) { session.navigator.open(ConnectPage(model)) }
                 FluxButton("Forget server", Modifier.remembersFocus("forget")) { forgetting = true }
             }
+            model.message?.let {
+                Text(it, Modifier.widthIn(max = 640.dp).semantics { liveRegion = LiveRegionMode.Assertive }, Palette.warning)
+            }
             Text(
                 "Artwork and descriptions may come from TMDB. Flux uses the TMDB API but is not endorsed or certified by TMDB.",
                 Modifier.padding(top = 20.dp).widthIn(max = 620.dp), Palette.textDim, style = Type.caption,

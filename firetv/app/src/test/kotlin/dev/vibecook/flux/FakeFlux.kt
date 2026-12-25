@@ -22,8 +22,12 @@ class FakeFlux : ExternalResource() {
 
     @Volatile var filmCount = 3
 
-    /** The film on top of Home. */
+    /** The film on top of Home, and what is in its last row. */
     @Volatile var newest = 1
+    @Volatile var lastRow = SHOW
+
+    /** JSON for titles that Home shows as started. */
+    @Volatile var started = ""
 
     /** Whether a request for this path fails. */
     @Volatile var fails: (String) -> Boolean = { false }
@@ -31,6 +35,9 @@ class FakeFlux : ExternalResource() {
     /** More JSON for the film's tracks and for the answer to /play, starting with a comma. */
     @Volatile var moreTracks = ""
     @Volatile var morePlay = ""
+
+    /** The number that the film's sound has in the server's answers. In the file it is 2. */
+    @Volatile var soundId = 2
     @Volatile var videoPlan = """{"op":"copy"}"""
 
     private val watched = ConcurrentHashMap.newKeySet<Int>()
@@ -71,9 +78,9 @@ class FakeFlux : ExternalResource() {
             path == "/api/v1/libraries/1/items" -> json(items(request))
             path == "/api/v1/libraries/2/folders" -> json(folders(request.url.queryParameter("folder").orEmpty()))
             path == "/api/v1/home" -> json(
-                """{"continue_watching":[],"recently_added":[${title(newest)},${title(3)}],
+                """{"continue_watching":[$started],"recently_added":[${title(newest)},${title(3)}],
                     "rows":[{"title":"Films","library_id":1,"items":[${title(2)},${title(3)}]},{"title":"More","items":[${title(3)}]},
-                    {"title":"Shows","items":[${title(SHOW)}]}]}""",
+                    {"title":"Shows","items":[${title(lastRow)}]}]}""",
             )
             path == "/api/v1/search" -> json("[${title(2)}]")
             path.endsWith("/children") -> json("[]")
@@ -121,7 +128,7 @@ class FakeFlux : ExternalResource() {
         val assets = if (!details || id == SHOW) "" else ""","assets":[{"id":1,"path":"clip.mp4","size":1,"container":"mp4","label":"180p",
             "available":true,"probe":{"chapters":[],"tracks":[
              {"index":0,"id":1,"kind":"video","codec":"h264","default":true,"forced":false,"hearing_impaired":false},
-             {"index":1,"id":2,"kind":"audio","codec":"aac","channels":2,"default":true,"forced":false,"hearing_impaired":false}$moreTracks]}}]"""
+             {"index":1,"id":$soundId,"kind":"audio","codec":"aac","channels":2,"default":true,"forced":false,"hearing_impaired":false}$moreTracks]}}]"""
         return """{"id":$id,"title":"$name","available":true,"badges":[],"added_at":0,$state$assets}"""
     }
 

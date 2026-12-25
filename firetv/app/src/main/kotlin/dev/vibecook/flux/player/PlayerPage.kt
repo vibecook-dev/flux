@@ -105,8 +105,9 @@ class PlayerPage(private val session: Session, private val item: MediaItem, priv
         val scope = rememberCoroutineScope()
         val player = remember { PlayerSession(context, session.api, item, request, writer, scope) }
         DisposableEffect(player) { onDispose { player.release() } }
-        // Voice search pauses the app without stopping it.
-        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.player.pause() }
+        // Alexa pauses the app without stopping it.
+        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.cover() }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { player.uncover() }
         LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.suspend() }
         LifecycleEventEffect(Lifecycle.Event.ON_START) { player.resume() }
 
@@ -194,6 +195,8 @@ class PlayerPage(private val session: Session, private val item: MediaItem, priv
     @Composable
     private fun BoxScope.Playing(player: PlayerSession, controls: Controls) {
         val picture = remember { FocusRequester() }
+        // Or a menu that was open at the end is there again in the next stream.
+        DisposableEffect(Unit) { onDispose { controls.menu = null } }
         LaunchedEffect(controls.visible) { if (!controls.visible) picture.requestFocus() }
         // Something other than a key may have paused it, and a still picture doesn't say so.
         LaunchedEffect(player.playing) { if (!player.playing) controls.show() }

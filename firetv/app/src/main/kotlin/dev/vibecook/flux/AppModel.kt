@@ -84,6 +84,7 @@ class AppModel(private val connector: Connector, private val scope: CoroutineSco
     fun cancel() {
         attempt?.cancel()
         review = null
+        message = null
     }
 
     fun forget() {
