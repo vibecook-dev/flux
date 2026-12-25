@@ -52,7 +52,7 @@ internal val wire = Json {
 
 class FluxApi(val origin: HttpUrl, private val deviceKey: String? = null, private val client: OkHttpClient = sharedClient) {
     private val patient by lazy {
-        client.newBuilder().readTimeout(2, TimeUnit.MINUTES).callTimeout(2, TimeUnit.MINUTES).build()
+        client.newBuilder().readTimeout(0, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build()
     }
 
     suspend fun server(): ServerInfo = get("/api/v1/server", ServerInfo.serializer())
@@ -92,7 +92,11 @@ class FluxApi(val origin: HttpUrl, private val deviceKey: String? = null, privat
         return key
     }
 
-    /** The server reads a file that has no index from end to end before it answers. */
+    /**
+     * The first time, the server reads a file that has no index from end to
+     * end before it answers. That takes minutes for a big one, so there is no
+     * limit: the person waiting can leave.
+     */
     suspend fun play(body: PlayBody): PlayResponse =
         decode(post("/api/v1/play", body, PlayBody.serializer(), patient), PlayResponse.serializer())
 

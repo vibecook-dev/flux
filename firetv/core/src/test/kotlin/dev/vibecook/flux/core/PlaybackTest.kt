@@ -70,10 +70,7 @@ class PlaybackTest {
         assertEquals(2, repackaged.getValue("video").jsonArray.size)
 
         val compatible = body(PlaybackRequest(1), Route.COMPATIBLE).caps()
-        val video = compatible.getValue("video").jsonArray.single().jsonObject
-        assertEquals("h264", video.getValue("codec").jsonPrimitive.content)
-        assertEquals("1920", video.getValue("max_width").jsonPrimitive.content)
-        assertEquals(emptyList<String>(), video.strings("hdr"))
+        assertEquals("Offering H.264 would get the same video again", "[]", compatible.getValue("video").toString())
         assertEquals("""[{"codec":"aac","max_channels":2}]""", compatible.getValue("audio").toString())
 
         val direct = response(delivery = "progressive_file")
@@ -140,10 +137,31 @@ class PlaybackTest {
         val (stream, decoded) = open(PlaybackRequest(1, audioTrack = 2), file)
         assertNull("Naming it would rule out the original file", decoded.single()["audio_track"])
         assertEquals(1, TrackMatcher.audio(stream, 2, listOf(PlayerTrack("0:2", null, true), PlayerTrack("0:7", null, true))))
+        val (_, default) = open(PlaybackRequest(1, audioTrack = 1), file)
+        assertEquals("Naming the default is free", "1", default.single().getValue("audio_track").jsonPrimitive.content)
         val (_, converted) = open(PlaybackRequest(1, audioTrack = 3), hls)
         assertEquals("This TV has no DTS", "3", converted.single().getValue("audio_track").jsonPrimitive.content)
         val (_, repackaged) = open(PlaybackRequest(1, audioTrack = 2), hls, route = Route.REPACKAGED)
         assertEquals("2", repackaged.single().getValue("audio_track").jsonPrimitive.content)
+    }
+
+    @Test
+    fun namesTheAudioOnceTheServerStreamsAnyway() {
+        val (_, asked) = open(PlaybackRequest(1, audioTrack = 2), hls, hls)
+        assertNull(asked.first()["audio_track"])
+        assertEquals("2", asked.last().getValue("audio_track").jsonPrimitive.content)
+        assertEquals("40", asked.last().getValue("start_ms").jsonPrimitive.content)
+    }
+
+    @Test
+    fun neverTakesAnotherTrackOfTheSameName() {
+        val main = PlayResponse.AudioRendition(1, "English (AAC)")
+        val commentary = PlayResponse.AudioRendition(2, "English (AAC)")
+        val player = listOf(PlayerTrack("a", "English (AAC)", true), PlayerTrack("b", "English (AAC)", true))
+        val mainFirst = stream(response().copy(audio = listOf(main, commentary)))
+        assertEquals(0, TrackMatcher.audio(mainFirst, 1, player))
+        assertNull("The request has to name it", TrackMatcher.audio(mainFirst, 2, player))
+        assertEquals(0, TrackMatcher.audio(stream(response().copy(audio = listOf(commentary, main))), 2, player))
     }
 
     @Test
@@ -155,6 +173,15 @@ class PlaybackTest {
         assertEquals("40", asked.last().getValue("start_ms").jsonPrimitive.content)
         // Already a stream: nothing to repair.
         open(PlaybackRequest(1), hls, probe = ""","has_index":false""")
+    }
+
+    @Test
+    fun neverRepackagesAFileWithoutAPicture() {
+        val probe = decodeSample<MediaProbe>(
+            """{"chapters":[],"has_index":false,"tracks":[
+                {"index":0,"kind":"audio","codec":"aac","default":true,"forced":false,"hearing_impaired":false}]}""",
+        )
+        assertFalse("The server has no stream for it", tv.needsRepackaging(probe))
     }
 
     @Test

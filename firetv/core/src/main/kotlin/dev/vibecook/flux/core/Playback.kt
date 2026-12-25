@@ -29,7 +29,7 @@ enum class Route {
     /** The same streams, repackaged by the server. */
     REPACKAGED,
 
-    /** H.264 and stereo AAC, which every Fire TV decodes. */
+    /** Converted to H.264 and stereo AAC, which every Fire TV decodes. */
     COMPATIBLE;
 
     /** The next route worth trying after [response] failed to play. */
@@ -67,12 +67,13 @@ data class TvCapabilities(
 
     /** Files the server would send as they are, but Media3 plays badly. */
     fun needsRepackaging(probe: MediaProbe): Boolean {
+        // The server makes no streams without a picture.
+        val video = probe.tracks.firstOrNull { it.kind == "video" } ?: return false
         // Media3 treats every seek in a file without an index as a seek to zero.
         if (!probe.hasIndex) return true
         // Nor does it fall back to HEVC for Dolby Vision profile 7, the one
         // on Blu-rays. The server's repackaging leaves the HDR10 layer.
-        val profile = probe.tracks.firstOrNull { it.kind == "video" }?.hdr?.dovi?.profile
-        return profile == 7 && video.none { 7 in it.doviProfiles }
+        return video.hdr?.dovi?.profile == 7 && this.video.none { 7 in it.doviProfiles }
     }
 }
 
@@ -102,17 +103,6 @@ class PlayBody private constructor(
         fun of(request: PlaybackRequest, tv: TvCapabilities, route: Route, drawsPictures: Boolean): PlayBody {
             val original = route == Route.ORIGINAL
             val limited = route == Route.COMPATIBLE
-            val video = if (limited) {
-                val h264 = tv.video.firstOrNull { it.codec == "h264" }
-                listOf(
-                    VideoCap(
-                        "h264", listOf("Constrained Baseline", "Main", "High"),
-                        maxWidth = minOf(h264?.maxWidth ?: 1920, 1920), maxHeight = minOf(h264?.maxHeight ?: 1080, 1080),
-                    ),
-                )
-            } else {
-                tv.video
-            }
             return PlayBody(
                 request.itemId, request.assetId, request.audioTrack, request.subtitleTrack, request.startMs,
                 Capabilities(
@@ -120,7 +110,8 @@ class PlayBody private constructor(
                     client = "android-tv/${tv.model}",
                     delivery = if (original) listOf("progressive_file", "hls_fmp4") else listOf("hls_fmp4"),
                     progressiveContainers = if (original) listOf("mp4", "mov", "matroska", "web_m") else emptyList(),
-                    video = video,
+                    // Offering H.264 would get a copy of the video that just failed.
+                    video = if (limited) emptyList() else tv.video,
                     audio = if (limited) listOf(AudioCap("aac", 2)) else tv.audio,
                     displayHdr = tv.displayHdr,
                     subtitles = if (original && drawsPictures) listOf("web_vtt", "pgs") else listOf("web_vtt"),
@@ -201,10 +192,13 @@ suspend fun FluxApi.open(
 ): Stream {
     fun asset(id: Long?) = item.assets.firstOrNull { it.id == id }
     val expected = asset(request.assetId) ?: item.assets.preferred(tv.displayHdr)
-    val audio = expected?.probe?.tracks?.firstOrNull { it.kind == "audio" && it.index == request.audioTrack }
-    // Naming a track other than the default rules out the original file, and
-    // with it TrueHD and DTS. The player can switch to one the TV decodes.
-    val asked = if (route == Route.ORIGINAL && audio != null && tv.plays(audio)) request.copy(audioTrack = null) else request
+    val tracks = expected?.probe?.tracks.orEmpty().filter { it.kind == "audio" }
+    val audio = tracks.firstOrNull { it.index == request.audioTrack }
+    // Naming a track that is neither the first nor a default one rules out
+    // the original file, and with it TrueHD and DTS. The player can switch to
+    // it there, if the TV decodes it.
+    val unnamed = route == Route.ORIGINAL && audio != null && audio != tracks.first() && !audio.isDefault && tv.plays(audio)
+    val asked = if (unnamed) request.copy(audioTrack = null) else request
     val response = play(PlayBody.of(asked, tv, route, drawsPictures = true))
 
     // Ask again for the same file and position.
@@ -215,6 +209,9 @@ suspend fun FluxApi.open(
     val probe = asset(response.assetId)?.probe
     return when {
         response.isDirect && probe != null && tv.needsRepackaging(probe) -> again(request, Route.REPACKAGED)
+        // The server puts a named track first, where [TrackMatcher] can't
+        // take another one of the same name for it.
+        !response.isDirect && unnamed -> again(request, route)
         // Burn the subtitles in, where nothing else can show them.
         response.losesSubtitle(request.subtitleTrack) -> again(asked, route)
         else -> Stream(response, asset(response.assetId), route)
@@ -228,15 +225,19 @@ data class PlayerTrack(val id: String?, val label: String?, val supported: Boole
 object TrackMatcher {
     /**
      * The index in [player] of the [wanted] audio track, or of the server's
-     * choice. Every codec in a stream has a default track of its own, so the
+     * choice. Null means that a new request has to name the track. Every codec in a stream has a default track of its own, so the
      * player would otherwise choose by the TV's language.
      */
     fun audio(stream: Stream, wanted: Int?, player: List<PlayerTrack>): Int? {
         val response = stream.response
         val track = wanted ?: response.plan.audio.firstOrNull()?.track ?: return null
         if (response.isDirect) return original(stream, track, "audio", player)
+        // Tracks of different codecs can share a name. Only the one the
+        // server put first is sure to be the player's first of that name.
+        val taken = if (response.audio.firstOrNull()?.track == track) emptySet() else
+            response.audio.filter { it.track != track }.mapTo(HashSet()) { playlistName(it.label) }
         // One rendition per codec, best first.
-        val names = response.audio.filter { it.track == track }.map { playlistName(it.label) }
+        val names = response.audio.filter { it.track == track }.map { playlistName(it.label) } - taken
         return names.firstNotNullOfOrNull { name -> index(player) { it.label == name } }
     }
 
@@ -283,7 +284,8 @@ data class ProgressReport(val positionMs: Long, val paused: Boolean)
 /**
  * One ordered writer per player screen, even across session retries. Keeps the
  * newest pending report, including backward seeks. Use it on one thread, the
- * one [scope] runs on.
+ * one [scope] runs on. [scope] has to outlive the screen, or closing it drops
+ * the last report.
  */
 class ProgressWriter(
     private val scope: CoroutineScope,

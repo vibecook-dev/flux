@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -50,6 +52,7 @@ def fixtures(root):
         "-i", clip, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-c:a", "copy",
         films / "Perihelion (2022).mkv",
     ], check=True)
+    subprocess.run(FFMPEG + ["-i", clip, "-map", "0:a", "-c", "copy", films / "Radio (2023).mp4"], check=True)
     for number in range(1, 62):
         shutil.copyfile(clip, videos / f"Sunrise {number:02}.mp4")
 
@@ -117,5 +120,7 @@ if __name__ == "__main__":
     parser.add_argument("server", type=Path, help="path to the flux-server binary")
     parser.add_argument("--gradle", default="./gradlew", help="Gradle command to use instead of the wrapper")
     args = parser.parse_args()
+    # Python skips every `finally` on SIGTERM, which would leave the server running.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     with tempfile.TemporaryDirectory(prefix="flux-smoke-") as directory:
         run(args.server.resolve(strict=True), args.gradle, Path(directory))

@@ -55,11 +55,13 @@ class LiveServerTest {
         checkOriginal(api, api.item(films.getValue("Solstice")))
         checkMissingIndex(api, api.item(films.getValue("Equinox")))
         checkConversion(api, api.item(films.getValue("Perihelion")))
+        val radio = api.item(films.getValue("Radio"))
+        assertTrue("Nothing but sound", api.open(PlaybackRequest(radio.id), radio, tv).response.isDirect)
         checkEpisode(api, libraries.getValue("shows").id)
     }
 
     private suspend fun waitForScan(api: FluxApi): List<Library> {
-        val expected = mapOf("movies" to 3, "shows" to 1, "videos" to 61)
+        val expected = mapOf("movies" to 4, "shows" to 1, "videos" to 61)
         repeat(300) {
             val libraries = api.libraries()
             if (libraries.all { it.scan.state == "idle" } && libraries.associate { it.kind to it.itemCount } == expected) {
@@ -95,6 +97,10 @@ class LiveServerTest {
         assertEquals("ftyp", String(fetch(api.resourceUrl(stream.response.url)), 4, 4))
         val text = String(fetch(api.resourceUrl(stream.response.subtitles.single { it.track == captions }.url)))
         assertTrue(text.startsWith("WEBVTT") && "Sunrise" in text)
+
+        // H.264 that the TV refused has to come back as another H.264.
+        val converted = api.open(PlaybackRequest(film.id), film, tv, Route.COMPATIBLE)
+        assertEquals("transcode", converted.response.plan.video.op)
 
         api.reportProgress(stream.response.sessionId, ProgressReport(6_000, true))
         assertTrue(api.home().continueWatching.any { it.id == film.id })
