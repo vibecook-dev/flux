@@ -16,6 +16,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -277,11 +278,14 @@ class PlayerTest {
         openFilm()
         tv.press(KEYCODE_MEDIA_PLAY_PAUSE)
         tv.waitForFocus(pausedButton)
-        tv.cover()
-        tv.waitFrames(20)
-        tv.comeBack()
-        tv.waitFrames(60)
-        assertFalse(tv.isPlaying)
+        repeat(2) {
+            tv.cover()
+            tv.waitFrames(20)
+            if (it == 0) loseTheSound() // The second request must not start it either.
+            tv.comeBack()
+            tv.waitFrames(60)
+            assertFalse(tv.isPlaying)
+        }
 
         // So does one that lost its headphones in the meantime.
         tv.press(KEYCODE_MEDIA_PLAY_PAUSE)
@@ -289,6 +293,27 @@ class PlayerTest {
         tv.cover()
         tv.waitFrames(20)
         compose.runOnUiThread { context.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY)) }
+        tv.waitFrames(20)
+        tv.comeBack()
+        tv.waitFrames(60)
+        assertFalse(tv.isPlaying)
+    }
+
+    @Test
+    fun aFilmPausedByVoiceStaysPaused() {
+        openFilm()
+        tv.waitUntil("the film") { tv.isPlaying }
+        tv.cover()
+        tv.waitFrames(20)
+        loseTheSound()
+        val sessions = ReflectionHelpers.getStaticField<Map<String, MediaSession>>(MediaSession::class.java, "SESSION_ID_TO_SESSION_MAP")
+        compose.runOnUiThread { sessions.values.single().player.pause() }
+        tv.comeBack()
+        tv.waitFrames(60)
+        assertFalse(tv.isPlaying)
+
+        // Also after the next request.
+        tv.cover()
         tv.waitFrames(20)
         tv.comeBack()
         tv.waitFrames(60)

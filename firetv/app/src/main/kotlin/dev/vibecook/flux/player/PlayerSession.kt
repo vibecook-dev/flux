@@ -432,8 +432,9 @@ class PlayerSession(
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        // A paused film can lose the sound, too.
+        outplayed = playing && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
         playing = playWhenReady
-        outplayed = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) goesOn = false
         // After a visit to the launcher, "play" alone would only play the end again.
         if (playWhenReady) watchAgain() else report()

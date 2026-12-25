@@ -60,6 +60,7 @@ class Loadable<T : Any>(private val fetch: suspend () -> T) {
 @Composable
 fun <T : Any> Loaded(loadable: Loadable<T>, revision: Any, content: @Composable (T) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
+    val page = LocalPage.current
     LaunchedEffect(loadable, revision, attempt) { loadable.load(revision) }
 
     val value = loadable.value
@@ -68,7 +69,10 @@ fun <T : Any> Loaded(loadable: Loadable<T>, revision: Any, content: @Composable 
         when {
             value != null -> content(value)
             error != null -> Message("Couldn’t load this page", error) {
-                FluxButton("Try again", Modifier.remembersFocus("retry", first = true), onClick = { attempt++ })
+                FluxButton("Try again", Modifier.remembersFocus("retry", first = true)) {
+                    page.opening = true // The button goes, as when a page opens.
+                    attempt++
+                }
             }
             else -> Spinner(Modifier.align(Alignment.Center))
         }

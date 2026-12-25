@@ -33,6 +33,9 @@ abstract class Page {
     /** Nothing on the screen has the focus: the page has just opened, or the focused control went away. */
     internal var seeksFocus by mutableStateOf(true)
 
+    /** Nothing has had the focus since the page opened. For a moment, Android must not choose what gets it. */
+    internal var opening by mutableStateOf(true)
+
     /** Content has moved under the tab bar, which then hides it. */
     open val scrolled: Boolean get() = false
 
@@ -77,18 +80,23 @@ class Navigator(session: Session) {
     }
 }
 
-private val LocalPage = staticCompositionLocalOf<Page> { error("Not on a page") }
+internal val LocalPage = staticCompositionLocalOf<Page> { error("Not on a page") }
 
 @Composable
 fun PageHost(page: Page, content: @Composable BoxScope.() -> Unit = { page.Content() }) {
-    DisposableEffect(page) { onDispose { page.seeksFocus = true } }
+    DisposableEffect(page) {
+        onDispose {
+            page.seeksFocus = true
+            page.opening = true
+        }
+    }
     // When the focused control goes with its page, Android at once picks another
     // from what is laid out by then. That is never what a list still has to
     // show, so in the first frames only the page itself decides.
-    var opening by remember(page) { mutableStateOf(true) }
-    LaunchedEffect(page) {
+    LaunchedEffect(page, page.opening) {
+        if (!page.opening) return@LaunchedEffect
         repeat(10) { withFrameNanos { } }
-        opening = false
+        page.opening = false
     }
     LaunchedEffect(page, page.seeksFocus) {
         // The control that should get the focus is gone, for example after a refresh.
@@ -97,7 +105,7 @@ fun PageHost(page: Page, content: @Composable BoxScope.() -> Unit = { page.Conte
         page.toStart()
     }
     val refuseAndroid = Modifier.focusProperties {
-        onEnter = { if (opening && requestedFocusDirection != FocusDirection.Enter) cancelFocusChange() }
+        onEnter = { if (page.opening && requestedFocusDirection != FocusDirection.Enter) cancelFocusChange() }
     }
     CompositionLocalProvider(LocalPage provides page) {
         Box(Modifier.fillMaxSize().then(refuseAndroid).focusGroup(), content = content)
@@ -126,6 +134,7 @@ fun Modifier.remembersFocus(key: String, first: Boolean = false): Modifier {
         if (it.isFocused) {
             page.focusedKey = key
             page.seeksFocus = false
+            page.opening = false
         }
     }
 }

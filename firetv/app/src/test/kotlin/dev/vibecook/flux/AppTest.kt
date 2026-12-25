@@ -210,6 +210,37 @@ class AppTest {
         assertTrue("${focusedFilm()} is close to it", focusedFilm() > 60)
     }
 
+    @Test
+    fun aFilteredListKeepsItsPlaceWhenTheServerIsFast() {
+        flux.filmCount = 50
+        openLibrary()
+        tv.waitForFocus(title("Solstice"))
+        tv.press(KEYCODE_DPAD_UP, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("All"))
+        tv.press(KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("Show: Unwatched"))
+        tv.waitFor(title("Solstice"))
+        while (focusedFilm() < 20) {
+            val before = focusedFilm()
+            tv.press(KEYCODE_DPAD_DOWN)
+            tv.waitUntil("the row below $before") { focusedFilm() > before }
+        }
+        val film = title("Film ${focusedFilm()}")
+        tv.press(KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("Play"))
+        tv.press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitFor(hasText("Mark unwatched"))
+        compose.mainClock.autoAdvance = false // One frame at a time, or the page is old before the answer comes.
+        flux.hold("/api/v1/libraries/1/items")
+        tv.pressOnce(KEYCODE_BACK)
+        tv.waitForFocus(film)
+        flux.release("/api/v1/libraries/1/items")
+        tv.waitUntil("the film to leave the list") { !tv.has(film) }
+        compose.mainClock.autoAdvance = true
+        tv.waitForFocus(title("Film "))
+        assertTrue("${focusedFilm()} is close to it", focusedFilm() > 10)
+    }
+
     /** The number of the film that has the focus, or 0. */
     private fun focusedFilm(): Int {
         val names = compose.onAllNodes(isFocused()).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription) }
@@ -281,6 +312,20 @@ class AppTest {
         tv.waitForFocus(hasText("Second/Second"))
         tv.press(KEYCODE_BACK)
         tv.waitForFocus(hasText("Second"))
+    }
+
+    @Test
+    fun tryingAgainOpensTheFirstEntry() {
+        val path = "/api/v1/libraries/2/folders"
+        flux.fails = { it == path }
+        openHome()
+        tv.press(KEYCODE_DPAD_UP, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("Films"))
+        tv.press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("Try again"))
+        flux.fails = { false }
+        tv.press(KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("First"))
     }
 
     private fun openLibrary() {
