@@ -1,5 +1,6 @@
 package dev.vibecook.flux.core
 
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -97,5 +98,15 @@ class MediaPresentationTest {
         assertEquals(listOf(true, false), asset.subtitleOptions.map { it.burnedIn })
         assertEquals("Track 4 · PGS · Forced", asset.subtitleOptions.first().title)
         assertTrue("SDH" in asset.subtitleOptions.last().title)
+    }
+
+    @Test
+    fun namesALanguageByAnyOfItsCodes() {
+        fun name(code: String) = decodeSample<MediaAsset>(
+            """{"id":1,"path":"a.mkv","size":1,"container":"matroska","label":"","available":true,"subtitle_files":[
+                {"track":0,"path":"a.srt","codec":"subrip","language":"$code","forced":false,"hearing_impaired":false}]}""",
+        ).subtitleOptions.single().title.substringBefore(" · ")
+        for (code in listOf("fr", "fra", "fre")) assertEquals(Locale.FRENCH.displayLanguage, name(code))
+        assertEquals("xx", name("xx"))
     }
 }

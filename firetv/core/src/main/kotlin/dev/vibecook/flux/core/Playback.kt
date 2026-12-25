@@ -207,14 +207,21 @@ suspend fun FluxApi.open(
         return Stream(play(PlayBody.of(pinned, tv, on, drawsPictures = false)), asset(response.assetId), on)
     }
     val probe = asset(response.assetId)?.probe
+    val first = Stream(response, asset(response.assetId), route)
     return when {
-        response.isDirect && probe != null && tv.needsRepackaging(probe) -> again(request, Route.REPACKAGED)
+        response.isDirect && probe != null && tv.needsRepackaging(probe) -> try {
+            again(request, Route.REPACKAGED)
+        } catch (e: FluxException.Http) {
+            // It can't read this file well enough. The TV still might.
+            if (e.status != 501) throw e
+            first
+        }
         // The server puts a named track first, where [TrackMatcher] can't
         // take another one of the same name for it.
         !response.isDirect && unnamed -> again(request, route)
         // Burn the subtitles in, where nothing else can show them.
         response.losesSubtitle(request.subtitleTrack) -> again(asked, route)
-        else -> Stream(response, asset(response.assetId), route)
+        else -> first
     }
 }
 
@@ -225,8 +232,9 @@ data class PlayerTrack(val id: String?, val label: String?, val supported: Boole
 object TrackMatcher {
     /**
      * The index in [player] of the [wanted] audio track, or of the server's
-     * choice. Null means that a new request has to name the track. Every codec in a stream has a default track of its own, so the
-     * player would otherwise choose by the TV's language.
+     * choice. Null means that a new request has to name the track. Every codec
+     * in a stream has a default track of its own, so the player would
+     * otherwise choose by the TV's language.
      */
     fun audio(stream: Stream, wanted: Int?, player: List<PlayerTrack>): Int? {
         val response = stream.response

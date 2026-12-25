@@ -82,11 +82,14 @@ data class TrackChoice(val index: Int, val title: String, val burnedIn: Boolean)
 
 private val pictureSubtitles = setOf("pgs", "vob_sub", "dvb_sub")
 
+/** Files say "fra" or "deu", which not every Java knows by name. */
+private val shortCodes by lazy { Locale.getISOLanguages().associateBy { Locale.forLanguageTag(it).isO3Language } }
+
 private fun trackChoice(
     index: Int, language: String?, title: String?, codec: String, channels: Int?, forced: Boolean, sdh: Boolean,
 ): TrackChoice {
     val name = language?.takeUnless { it.isEmpty() || it == "und" }?.let { code ->
-        Locale.forLanguageTag(code).displayLanguage.ifEmpty { code }
+        Locale.forLanguageTag(shortCodes[code] ?: code).displayLanguage.ifEmpty { code }
     }
     val parts = listOf(name, title.takeIf { it != name }).filterNot { it.isNullOrEmpty() }
         .ifEmpty { listOf("Track ${index + 1}") } + listOfNotNull(

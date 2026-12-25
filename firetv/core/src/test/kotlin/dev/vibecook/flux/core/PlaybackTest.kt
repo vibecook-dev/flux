@@ -176,6 +176,20 @@ class PlaybackTest {
     }
 
     @Test
+    fun playsTheOriginalWhenTheServerCannotRepackageIt() = MockWebServer().use { server ->
+        server.start()
+        val item = title(""","has_index":false""")
+        fun open(status: Int): Stream {
+            server.enqueue(MockResponse(200, headersOf("Content-Type", "application/json"), file))
+            server.enqueue(MockResponse(status, headersOf("Content-Type", "text/plain"), "No."))
+            return runBlocking { FluxApi(server.url("/")).open(PlaybackRequest(1), item, tv) }
+        }
+        assertEquals(Route.ORIGINAL, open(501).route)
+        val error = assertThrows(FluxException.Http::class.java) { open(500) }
+        assertEquals(500, error.status)
+    }
+
+    @Test
     fun neverRepackagesAFileWithoutAPicture() {
         val probe = decodeSample<MediaProbe>(
             """{"chapters":[],"has_index":false,"tracks":[
