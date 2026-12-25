@@ -28,6 +28,8 @@ val Throwable.forScreen: String?
         else -> null
     }
 
+private const val SCHEME = "http://"
+
 /** The connection, and what a connection attempt needs from the user. */
 class AppModel(private val connector: Connector, private val scope: CoroutineScope) {
     var session by mutableStateOf<Session?>(null)
@@ -42,7 +44,7 @@ class AppModel(private val connector: Connector, private val scope: CoroutineSco
         private set
 
     /** What the address field starts with. */
-    var address by mutableStateOf("http://")
+    var address by mutableStateOf(SCHEME)
 
     private var attempt: Job? = null
 
@@ -57,7 +59,8 @@ class AppModel(private val connector: Connector, private val scope: CoroutineSco
 
     fun connect() {
         val target = try {
-            ServerAddress.parse(address)
+            // A phone or adb types a whole address after the scheme that is already there.
+            ServerAddress.parse(address.removePrefix(SCHEME).takeIf { "://" in it } ?: address)
         } catch (e: FluxException) {
             message = e.message
             return
@@ -80,7 +83,7 @@ class AppModel(private val connector: Connector, private val scope: CoroutineSco
         attempt = scope.launch {
             try {
                 connector.forget()
-                address = "http://"
+                address = SCHEME
                 session = null
             } catch (e: Exception) {
                 message = e.forScreen ?: throw e

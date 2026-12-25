@@ -43,6 +43,8 @@ crates/
                 agent operations (flux_core::agent) over HTTP and MCP
   flux-cli      `flux`, the command line: a client of a running server (the agent operations, MCP over stdio)
 web/            React 19 + TypeScript + Vite web client (hls.js), talks flux_core::api
+ios/            SwiftUI + AVKit client for iPhone and iPad, talks flux_core::api
+firetv/         Kotlin + Compose for TV + Media3 client for Fire TV, talks flux_core::api
 tools/          corpus generators and benchmark harnesses (Jellyfin baselines)
 ```
 

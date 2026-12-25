@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.CopyOnWriteArrayList
@@ -65,7 +66,7 @@ class AppTest {
         tv.open(null)
         tv.waitForFocus(hasContentDescription("Server address", substring = true))
         tv.press(KEYCODE_DPAD_CENTER)
-        compose.onNode(isFocused()).performTextReplacement(flux.address)
+        compose.onNode(isFocused()).performTextInput(flux.address) // After the "http://" that is there.
         compose.onNode(isFocused()).performImeAction()
         tv.waitForFocus(hasText("Play"))
         val saved = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("server", Context.MODE_PRIVATE)
