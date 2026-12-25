@@ -102,12 +102,18 @@ class PlayerSession(
         .setSeekForwardIncrementMs(SKIP_MS)
         .build()
 
-    /** For Alexa's "pause" and "rewind", which don't arrive as keys. */
-    private val mediaSession = MediaSession.Builder(context, player).build()
+    /**
+     * For Alexa's "pause" and "rewind", which don't arrive as keys. Only while
+     * the app is in front, or "play" would start the film behind the launcher.
+     */
+    private var mediaSession: MediaSession? = null
+    private var inFront = false
+    private var closed = false
 
     private var details: MediaItem? = null
     private var opening: Job? = null
     private var ticker: Job? = null
+    private var captions: Job? = null
 
     /** The stream reached its start position. A report before that could erase the resume point. */
     private var started = false
@@ -121,19 +127,23 @@ class PlayerSession(
 
     init {
         player.addListener(this)
+        // Kept from one stream to the next: a film that was paused, or left
+        // while it opened, stays paused.
+        player.playWhenReady = true
         open(Route.ORIGINAL)
     }
 
     /** Starts again where playback stopped. */
     fun retry() {
         renewed = false
+        player.play()
         open(Route.ORIGINAL)
     }
 
     fun watchAgain() {
         if (state != State.Ended) return
-        state = State.Playing
         player.seekTo(0)
+        player.prepare() // Does nothing unless the app was in the background since the end.
         player.play()
     }
 
@@ -142,7 +152,6 @@ class PlayerSession(
     fun seekTo(positionMs: Long) {
         // Short of the end: only watching gets there.
         val last = (durationMs - 1_000).takeIf { it > 0 } ?: Long.MAX_VALUE
-        if (state == State.Ended) state = State.Playing
         player.seekTo(positionMs.coerceIn(0, last))
     }
 
@@ -162,32 +171,49 @@ class PlayerSession(
 
     /** The app is in the background: give the decoders back and keep the place. */
     fun suspend() {
+        inFront = false
         player.pause()
-        if (started) player.stop()
+        player.stop()
+        endSession()
     }
 
     fun resume() {
-        if (started && player.playbackState == Player.STATE_IDLE && state == State.Playing) player.prepare()
+        if (closed) return
+        inFront = true
+        if (mediaSession == null) mediaSession = MediaSession.Builder(context, player).build()
+        // Also a stream that opened in the meantime.
+        val waiting = state == State.Playing || state == State.Opening
+        if (waiting && player.mediaItemCount > 0 && player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
+
+    private fun endSession() {
+        mediaSession?.release()
+        mediaSession = null
     }
 
     /** Reports the last position. The writer sends it after this session is gone. */
     fun close() {
+        closed = true
         opening?.cancel()
+        captions?.cancel()
         report(paused = true)
         started = false
         ticker?.cancel()
         player.pause()
+        // One more "ready" would start the reports again.
+        player.removeListener(this)
+        endSession()
     }
 
     fun release() {
         close()
-        mediaSession.release()
         player.release()
     }
 
     private fun open(route: Route) {
         report(paused = true)
         opening?.cancel()
+        captions?.cancel()
         ticker?.cancel()
         started = false
         tracksChosen = false
@@ -205,8 +231,7 @@ class PlayerSession(
                 player.trackSelectionParameters = TrackSelectionParameters.Builder()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                 player.setMediaItem(playerItem(opened), opened.response.resumeMs)
-                player.prepare()
-                player.play()
+                if (inFront) player.prepare()
             } catch (e: Exception) {
                 fail(e.forScreen ?: throw e)
             }
@@ -270,14 +295,38 @@ class PlayerSession(
     private fun selectSubtitles(track: Int?): Boolean {
         val stream = stream ?: return false
         val tracks = tracks(C.TRACK_TYPE_TEXT)
-        val index = track?.let { TrackMatcher.subtitle(stream, it, tracks.map { found -> found.second }) ?: return false }
+        val chosen = track?.let {
+            tracks[TrackMatcher.subtitle(stream, it, tracks.map { found -> found.second }) ?: return false].first
+        }
+        captions?.cancel()
+        subtitleTrack = track
+        val file = stream.response.subtitles.firstOrNull { stream.response.isDirect && it.track == track }
+        if (file == null) {
+            showSubtitles(chosen)
+            return true
+        }
+        // ExoPlayer loads no more of the film until it has all of a subtitle
+        // file, which the server may first have to collect from the film. So
+        // the film plays on without subtitles until the server has the file.
+        showSubtitles(null)
+        captions = scope.launch {
+            try {
+                api.awaitCaptions(file.url)
+                showSubtitles(chosen)
+            } catch (e: Exception) {
+                if (e.forScreen == null) throw e
+                subtitleTrack = null
+            }
+        }
+        return true
+    }
+
+    private fun showSubtitles(track: TrackSelectionOverride?) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, index == null)
-            .apply { if (index != null) setOverrideForType(tracks[index].first) }
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, track == null)
+            .apply { if (track != null) setOverrideForType(track) }
             .build()
-        subtitleTrack = track
-        return true
     }
 
     private fun tracks(type: Int): List<Pair<TrackSelectionOverride, PlayerTrack>> =
@@ -319,7 +368,10 @@ class PlayerSession(
     }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-        if (reason == Player.DISCONTINUITY_REASON_SEEK) report()
+        if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+        // The remote's Play button does this too, without the "Finished" screen.
+        if (state == State.Ended) state = State.Playing
+        report()
     }
 
     override fun onPlayerError(error: PlaybackException) {

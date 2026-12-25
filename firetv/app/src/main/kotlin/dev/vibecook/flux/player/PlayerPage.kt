@@ -124,7 +124,8 @@ class PlayerPage(private val session: Session, private val item: MediaItem, priv
                 Modifier.fillMaxSize(),
                 update = { it.keepScreenOn = player.playing && player.state == PlayerSession.State.Playing },
             )
-            when (val state = player.state) {
+            // Not under "Couldn't save your place", which needs the focus.
+            if (closing == null) when (val state = player.state) {
                 PlayerSession.State.Opening -> Opening()
                 PlayerSession.State.Playing -> Playing(player, controls)
                 PlayerSession.State.Ended -> Message("Finished", item.title) {
@@ -162,6 +163,7 @@ class PlayerPage(private val session: Session, private val item: MediaItem, priv
     /** Waits for the last report, so Home shows the new position. */
     private fun close(player: PlayerSession, scope: CoroutineScope) {
         player.close()
+        closing?.cancel() // Or it takes the new attempt for a success, and leaves.
         closing = scope.launch {
             writer.flush()?.join()
             if (!unsaved) leave()
@@ -193,6 +195,8 @@ class PlayerPage(private val session: Session, private val item: MediaItem, priv
     private fun BoxScope.Playing(player: PlayerSession, controls: Controls) {
         val picture = remember { FocusRequester() }
         LaunchedEffect(controls.visible) { if (!controls.visible) picture.requestFocus() }
+        // Something other than a key may have paused it, and a still picture doesn't say so.
+        LaunchedEffect(player.playing) { if (!player.playing) controls.show() }
         LaunchedEffect(controls.visible, controls.lastKey, player.playing, controls.menu) {
             if (!player.playing || controls.menu != null) return@LaunchedEffect
             delay(CONTROLS_MS)
@@ -274,7 +278,8 @@ class PlayerPage(private val session: Session, private val item: MediaItem, priv
     @Composable
     private fun Buttons(player: PlayerSession, controls: Controls) {
         val first = remember { FocusRequester() }
-        LaunchedEffect(Unit) { first.requestFocus() }
+        // A key can bring the controls back before they have faded out.
+        LaunchedEffect(controls.visible) { if (controls.visible) first.requestFocus() }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FluxButton(
                 if (player.playing) "Pause" else "Play", Modifier.focusRequester(first).remembersFocus("play", first = true),
@@ -319,6 +324,10 @@ private class Controls(private val session: PlayerSession, private val scope: Co
     var skipped by mutableStateOf<Long?>(null)
         private set
     private var forget: Job? = null
+
+    fun show() {
+        visible = true
+    }
 
     fun hide() {
         visible = false

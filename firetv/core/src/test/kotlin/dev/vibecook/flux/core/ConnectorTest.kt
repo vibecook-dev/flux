@@ -1,6 +1,11 @@
 package dev.vibecook.flux.core
 
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -14,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ConnectorTest {
     private val token = "t".repeat(43)
     private val key = "k".repeat(43)
@@ -21,6 +27,10 @@ class ConnectorTest {
     private val origin get() = server.url("/").text
     private val store = MemoryStore()
     private val connector = Connector(store, "Flux on Fire TV")
+    private val claiming = CountDownLatch(1)
+
+    /** A test that replaces it decides when the claim is answered. */
+    private var claimed = CountDownLatch(0)
 
     @Before
     fun start() {
@@ -32,7 +42,11 @@ class ConnectorTest {
                     val known = request.headers["X-Flux-Device"] == key
                     MockResponse(body = """{"name": "Den", "version": "1", "path": "lan"${if (known) you else ""}}""")
                 }
-                else -> MockResponse(body = """{"key": "$key"}""")
+                else -> {
+                    claiming.countDown()
+                    claimed.await(10, TimeUnit.SECONDS)
+                    MockResponse(body = """{"key": "$key"}""")
+                }
             }
         }
         server.start()
@@ -83,6 +97,26 @@ class ConnectorTest {
         assertEquals(SavedServer(origin, key), store.server)
         val paths = List(server.requestCount) { server.takeRequest().url.encodedPath }
         assertEquals(1, paths.count { it == "/api/v1/owner/claim" })
+    }
+
+    @Test
+    fun cancellingAClaimKeepsTheKey() = runTest {
+        val target = ServerAddress.parse("$origin/own#$token")
+        val review = (connector.connect(target) as Connector.Result.NeedsReview).review
+        claimed = CountDownLatch(1)
+        val attempt = launch { connector.connect(target, review) }
+        runCurrent()
+        assertTrue(claiming.await(10, TimeUnit.SECONDS))
+        attempt.cancel()
+        claimed.countDown()
+        attempt.join()
+        assertNull(store.server)
+
+        // The link is spent, but the key it gave is here.
+        val second = (connector.connect(target) as Connector.Result.NeedsReview).review
+        assertFalse(second.claimsLink)
+        connector.connect(target, second) as Connector.Result.Connected
+        assertEquals(SavedServer(origin, key), store.server)
     }
 
     @Test

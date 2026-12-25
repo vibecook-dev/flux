@@ -60,6 +60,16 @@ class FluxApiTest {
     }
 
     @Test
+    fun mediaRequestsCarryNoKey() = runBlocking {
+        respond { MockResponse(200, headersOf("Content-Type", "text/vtt"), "WEBVTT\n") }
+        val api = FluxApi(server.url("/"), "key")
+        api.awaitCaptions("/media/1/subtitles/2.vtt")
+        val request = server.takeRequest()
+        assertEquals("/media/1/subtitles/2.vtt", request.url.encodedPath)
+        assertNull(request.headers["X-Flux-Device"])
+    }
+
+    @Test
     fun claimsOnceThenSendsTheKeyAndEscapesQueries() = runBlocking {
         respond { request ->
             when (request.url.encodedPath) {

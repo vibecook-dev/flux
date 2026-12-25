@@ -1,12 +1,16 @@
 package dev.vibecook.flux.core
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /** Where the app keeps the one server it is connected to. */
 interface ServerStore {
     suspend fun load(): SavedServer?
 
-    /** Null forgets the server. */
+    /** Null forgets the server. If this fails, [load] still returns the one from before. */
     suspend fun save(server: SavedServer?)
 }
 
@@ -43,8 +47,11 @@ class Connector(
         var key = plan.key
         val token = plan.claimToken(info)
         if (token != null) {
-            key = api.claim(token, deviceName)
-            pending = SavedServer(target.origin.text, key)
+            // Not to be cancelled halfway: the link would be spent and the key lost.
+            key = withContext(NonCancellable) {
+                api.claim(token, deviceName).also { pending = SavedServer(target.origin.text, it) }
+            }
+            currentCoroutineContext().ensureActive()
             api = FluxApi(target.origin, key, client)
         }
         val server = SavedServer(target.origin.text, key)

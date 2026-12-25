@@ -42,7 +42,7 @@ class LibrariesPage(private val session: Session) : Page() {
     override val scrolled get() = grid.canScrollBackward
 
     @Composable
-    override fun Content() = Loaded(libraries, session.catalogRevision) { loaded ->
+    override fun Content() = Loaded(libraries, session.catalogRevision to LocalModel.current.visits) { loaded ->
         if (loaded.isEmpty()) {
             Message("No libraries yet", "Add a library on your server, then refresh.") {
                 FluxButton("Refresh", Modifier.remembersFocus("refresh", first = true), onClick = session::refresh)
@@ -108,29 +108,37 @@ class ListingPage(
         /** The last change to watch states that the listing reflects. */
         private var watchRevision = 0
 
+        val isEmpty get() = listing.items.isEmpty() && folders.isEmpty()
+
+        /** Replaces the listing only when the new one is as long, so a refresh keeps the place. */
         val first = Loadable {
             watchRevision = session.revision
-            listing = LibraryListing()
-            fetch()
+            var fresh = LibraryListing()
+            do {
+                val page = page(fresh.cursor)
+                fresh = fresh.append(page.items, page.cursor)
+            } while (fresh.cursor != null && fresh.items.size < listing.items.size)
+            listing = fresh
         }
 
-        suspend fun fetch() {
-            val cursor = listing.cursor
-            if (query.folders) {
-                val page = session.api.folders(library.id, folder?.folder.orEmpty(), query.order, cursor)
-                // Every page repeats the folders.
-                if (cursor == null) folders = page.folders
-                listing = listing.append(page.items, page.next)
-            } else {
+        private suspend fun page(cursor: String?): LibraryListing {
+            if (!query.folders) {
                 val page = session.api.items(library.id, query.order, query.filter, cursor)
-                listing = listing.append(page.items, page.next)
+                return LibraryListing(page.items, page.next)
             }
+            val page = session.api.folders(library.id, folder?.folder.orEmpty(), query.order, cursor)
+            // Every page repeats the folders.
+            if (cursor == null) folders = page.folders
+            return LibraryListing(page.items, page.next)
         }
 
         suspend fun more() {
             moreError = null
             try {
-                fetch()
+                val cursor = listing.cursor
+                val page = page(cursor)
+                // A refresh may have replaced the listing in the meantime.
+                if (listing.cursor == cursor) listing = listing.append(page.items, page.cursor)
             } catch (e: Exception) {
                 moreError = e.forScreen ?: throw e
             }
@@ -141,7 +149,8 @@ class ListingPage(
             val revision = session.revision
             for (item in listing.items.filter { session.changes.needsRefresh(it, watchRevision) }) {
                 try {
-                    listing = listing.updateWatchState(session.api.item(item.id))
+                    val detail = session.api.item(item.id)
+                    listing = listing.updateWatchState(detail)
                 } catch (e: Exception) {
                     if (e.forScreen == null) throw e
                     return // Tries again after the next change.
@@ -166,7 +175,7 @@ class ListingPage(
             val shown = results
             Loaded(shown.first, if (followsWatching) session.revision else session.catalogRevision) {
                 LaunchedEffect(shown, session.revision) { if (!followsWatching) shown.refreshWatched() }
-                if (shown.listing.items.isEmpty() && shown.folders.isEmpty()) {
+                if (shown.isEmpty) {
                     Message(if (query.filter == null) "No titles yet" else "No matching titles", "Choose another filter, or refresh from the Server page.")
                 } else {
                     Grid(shown)
@@ -178,6 +187,7 @@ class ListingPage(
     @Composable
     private fun Header() {
         var choosing by remember { mutableStateOf<String?>(null) }
+        val nothing = results.first.value != null && results.isEmpty // Then this row has the only buttons.
         Row(
             Modifier.fillMaxWidth().padding(start = Overscan.horizontal, end = Overscan.horizontal, top = Overscan.vertical, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -191,7 +201,7 @@ class ListingPage(
             if (!query.folders) {
                 FluxButton("Show: ${FILTERS.first { it.value == query.filter }.title}", Modifier.remembersFocus("filter")) { choosing = "filter" }
             }
-            FluxButton("Sort: ${orders().first { it.value == query.order }.title}", Modifier.remembersFocus("order")) { choosing = "order" }
+            FluxButton("Sort: ${orders().first { it.value == query.order }.title}", Modifier.remembersFocus("order", first = nothing)) { choosing = "order" }
         }
         when (choosing) {
             "filter" -> ChoiceDialog("Show", FILTERS, query.filter, { choosing = null }) { show(query.copy(filter = it)) }

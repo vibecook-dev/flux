@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Alexa needs it to pause, rewind and play here before Fire OS 14. -->
+    <uses-permission android:name="com.amazon.permission.media.session.voicecommandcontrol" />
 
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <!-- Not required: Fire OS doesn't report it on every device. -->

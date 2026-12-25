@@ -43,6 +43,14 @@ class AppModel(private val connector: Connector, private val scope: CoroutineSco
     var review by mutableStateOf<Connector.Review?>(null)
         private set
 
+    /** Counts how often the app came to the front, where Home should show what is new. */
+    var visits by mutableIntStateOf(0)
+        private set
+
+    fun visit() {
+        visits++
+    }
+
     /** What the address field starts with. */
     var address by mutableStateOf(SCHEME)
 
@@ -79,7 +87,8 @@ class AppModel(private val connector: Connector, private val scope: CoroutineSco
     }
 
     fun forget() {
-        attempt?.cancel()
+        cancel()
+        connecting = false
         attempt = scope.launch {
             try {
                 connector.forget()

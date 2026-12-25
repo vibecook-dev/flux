@@ -37,11 +37,12 @@ class SearchPage(private val session: Session) : Page() {
     @Composable
     override fun Content() {
         Column(Modifier.fillMaxSize().padding(top = TOP_BAR + 12.dp)) {
-            FluxTextField(
-                text, ::type, "Search all libraries",
-                Modifier.fillMaxWidth().padding(horizontal = Overscan.horizontal).remembersFocus("field", first = true),
-                imeAction = ImeAction.Search,
-            )
+            Box(Modifier.padding(horizontal = Overscan.horizontal)) {
+                FluxTextField(
+                    text, ::type, "Search all libraries", Modifier.fillMaxWidth().remembersFocus("field", first = true),
+                    imeAction = ImeAction.Search,
+                )
+            }
             Box(Modifier.fillMaxSize()) {
                 val shown = results
                 if (shown == null) {

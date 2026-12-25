@@ -69,7 +69,7 @@ class HomePage(private val session: Session) : Page() {
     override val scrolled get() = list.canScrollBackward
 
     @Composable
-    override fun Content() = Loaded(content, session.revision) { loaded ->
+    override fun Content() = Loaded(content, session.revision to LocalModel.current.visits) { loaded ->
         val featured = loaded.home.featured
         if (featured == null) {
             Message("No titles yet", "Add a library or finish a scan on your server, then refresh.") {

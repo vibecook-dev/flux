@@ -1,5 +1,6 @@
 package dev.vibecook.flux.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -66,7 +67,7 @@ class ServerPage(private val session: Session) : Page() {
         if (forgetting) {
             ConfirmDialog(
                 "Forget this server?",
-                listOf(if (you == null) "You can connect again with its address." else "This also deletes the device key. You will need a new owner link to pair again."),
+                listOf("You can connect again with its address. If this Fire TV was paired, you will need a new owner link to pair it again."),
                 "Forget", onDismiss = { forgetting = false },
             ) {
                 forgetting = false
@@ -95,6 +96,12 @@ class ServerPage(private val session: Session) : Page() {
 class ConnectPage(private val model: AppModel) : Page() {
     @Composable
     override fun Content() {
+        val session = model.session
+        BackHandler(session != null) {
+            // Or another server's answer could end a film that is playing by then.
+            model.cancel()
+            session?.navigator?.back()
+        }
         Column(
             Modifier.fillMaxSize().padding(horizontal = Overscan.horizontal, vertical = Overscan.vertical),
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),

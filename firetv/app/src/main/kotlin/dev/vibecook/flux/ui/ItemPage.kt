@@ -173,7 +173,7 @@ class ItemPage(private val session: Session, private val summary: MediaItem) : P
             // The first control on a page without a Play button.
             Modifier.remembersFocus("watched", first = !playable), Icons.check,
         ) {
-            if (item.isSeries) choosing = Setting.WATCHED else scope.launch { markWatched(item) }
+            if (item.isSeries) choosing = Setting.WATCHED else session.scope.launch { markWatched(item) }
         }
         val show = item.showId
         if (show != null && item.kind == "episode") {
@@ -212,7 +212,6 @@ class ItemPage(private val session: Session, private val summary: MediaItem) : P
 
     @Composable
     private fun Dialogs(setting: Setting, item: MediaItem, asset: MediaAsset?) {
-        val scope = rememberCoroutineScope()
         val dismiss = { choosing = null }
         when (setting) {
             Setting.VERSION -> ChoiceDialog(
@@ -239,7 +238,7 @@ class ItemPage(private val session: Session, private val summary: MediaItem) : P
                 if (item.isWatched) "Mark unwatched" else "Mark watched", dismiss,
             ) {
                 dismiss()
-                scope.launch { markWatched(item) }
+                session.scope.launch { markWatched(item) }
             }
         }
     }
