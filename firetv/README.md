@@ -70,7 +70,7 @@ The app doesn't start the next episode by itself, match the TV's frame rate or d
 ./gradlew -p core test
 ```
 
-The app's tests open the whole app, press the remote's buttons and play a short clip from a fake server, on Android 7.1, 9, 11 and 16. They use Robolectric, so they need the SDK but no emulator. Decoders are faked, so these tests can't show whether a TV plays a format.
+The app's tests open the whole app, press the remote's buttons and play a short clip from a fake server, on Android 9. The most important ones also run on 7.1, 11 and 16. They use Robolectric, so they need the SDK but no emulator. Decoders are faked, so these tests can't show whether a TV plays a format.
 
 ```sh
 ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug

@@ -16,7 +16,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import dev.vibecook.flux.Session
@@ -77,8 +79,19 @@ private val LocalPage = staticCompositionLocalOf<Page> { error("Not on a page") 
 @Composable
 fun PageHost(page: Page, content: @Composable BoxScope.() -> Unit = { page.Content() }) {
     DisposableEffect(page) { onDispose { page.seeksFocus = true } }
+    // When the focused control goes with its page, Android at once picks another
+    // from what is laid out by then. That is never what a list still has to
+    // show, so in the first frames only the page itself decides.
+    var opening by remember(page) { mutableStateOf(true) }
+    LaunchedEffect(page) {
+        repeat(10) { withFrameNanos { } }
+        opening = false
+    }
+    val refuseAndroid = Modifier.focusProperties {
+        onEnter = { if (opening && requestedFocusDirection != FocusDirection.Enter) cancelFocusChange() }
+    }
     CompositionLocalProvider(LocalPage provides page) {
-        Box(Modifier.fillMaxSize().focusGroup(), content = content)
+        Box(Modifier.fillMaxSize().then(refuseAndroid).focusGroup(), content = content)
     }
 }
 

@@ -67,8 +67,9 @@ class FakeFlux : ExternalResource() {
         val id = path.split('/').getOrNull(4)?.toIntOrNull()
         return when {
             path == "/api/v1/server" -> json("""{"name":"Fake","version":"1","path":"lan"}""")
-            path == "/api/v1/libraries" -> json("[$LIBRARY]")
+            path == "/api/v1/libraries" -> json("[$LIBRARY,$VIDEOS]")
             path == "/api/v1/libraries/1/items" -> json(items(request))
+            path == "/api/v1/libraries/2/folders" -> json(folders(request.url.queryParameter("folder").orEmpty()))
             path == "/api/v1/home" -> json(
                 """{"continue_watching":[],"recently_added":[${title(newest)},${title(3)}],
                     "rows":[{"title":"Films","library_id":1,"items":[${title(2)},${title(3)}]},{"title":"More","items":[${title(3)}]},
@@ -104,6 +105,13 @@ class FakeFlux : ExternalResource() {
         return """{"items":[${ids.subList(start, end).joinToString { title(it) }}]$next}"""
     }
 
+    /** Two folders at the top, two in each of those, and a film in every folder below. */
+    private fun folders(parent: String): String {
+        val names = if ('/' in parent) emptyList() else listOf("First", "Second").map { if (parent.isEmpty()) it else "$parent/$it" }
+        val folders = names.joinToString { """{"folder":"$it","name":"$it","item_count":2}""" }
+        return """{"at":{"folder":"$parent","name":"$parent"},"parents":[],"total":1,"folders":[$folders],"items":[${if (names.isEmpty()) title(1) else ""}]}"""
+    }
+
     private fun title(id: Int, details: Boolean = false): String {
         val name = if (id == SHOW) "Afterglow" else NAMES.getOrElse(id - 1) { "Film $id" }
         val state = when {
@@ -126,6 +134,8 @@ class FakeFlux : ExternalResource() {
     private companion object {
         const val SHOW = 1000
         val NAMES = listOf("Solstice", "Equinox", "Perihelion")
+        const val VIDEOS = """{"id":2,"name":"Videos","kind":"videos","item_count":4,"roots":[{"path":"/videos","available":true}],
+            "scan":{"state":"idle","files_seen":4,"files_probed":4,"dirs_unavailable":0}}"""
         const val LIBRARY = """{"id":1,"name":"Films","kind":"movies","item_count":3,"roots":[{"path":"/films","available":true}],
             "scan":{"state":"idle","files_seen":3,"files_probed":3,"dirs_unavailable":0}}"""
     }

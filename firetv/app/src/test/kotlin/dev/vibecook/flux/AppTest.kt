@@ -223,6 +223,23 @@ class AppTest {
         assertFalse(tv.has(title("Solstice")))
     }
 
+    @Test
+    fun foldersKeepTheFocusInTheList() {
+        openHome()
+        tv.press(KEYCODE_DPAD_UP, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("Films"))
+        tv.press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("First"))
+        tv.press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(hasText("Second/First"))
+        tv.press(KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
+        tv.waitForFocus(title("Solstice"))
+        tv.press(KEYCODE_BACK)
+        tv.waitForFocus(hasText("Second/Second"))
+        tv.press(KEYCODE_BACK)
+        tv.waitForFocus(hasText("Second"))
+    }
+
     private fun openLibrary() {
         openHome()
         tv.press(KEYCODE_DPAD_UP, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER)
