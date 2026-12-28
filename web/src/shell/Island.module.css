@@ -10,7 +10,8 @@
     height 0.66s var(--spring),
     border-radius 0.66s var(--spring),
     background-color 0.3s var(--out);
-  max-width: calc(100vw - 2 * var(--edge-x) - 2 * 54px);
+  --rest-max: calc(100vw - 2 * var(--edge-x) - 2 * 54px);
+  max-width: var(--rest-max);
   z-index: 2;
 }
 
@@ -61,6 +62,9 @@
 /* ── rest ── */
 .rest {
   width: max-content;
+  /* Constrain the measured row too. Otherwise a long library name or a
+     playback ring can push both the logo and search out of the clip. */
+  max-width: var(--rest-max);
 }
 
 .restRow {
@@ -297,6 +301,23 @@
 
 .sec + .sec {
   border-top: 0.5px solid var(--line);
+}
+
+.activeMedia {
+  color: var(--text-2);
+  font-size: 0.8rem;
+}
+.activeMedia svg {
+  display: none;
+  width: 16px;
+  height: 16px;
+}
+
+.timelineHint {
+  width: 100%;
+  padding: 4px 0;
+  color: var(--text-2);
+  line-height: 1.4;
 }
 
 .sec h3 {
@@ -595,5 +616,41 @@
   }
   .count {
     display: none;
+  }
+}
+
+/* Keep the active media count in view, even when a clip can resume. */
+@media (min-width: 360px) and (max-width: 640px) {
+  :is([data-lens='photos'], [data-camera]) .count {
+    display: block;
+    color: var(--text-2);
+  }
+}
+
+@media (max-width: 480px) {
+  :is([data-lens='photos'], [data-camera]) .live {
+    padding: 0 6px;
+  }
+  :is([data-lens='photos'], [data-camera]) .live span {
+    display: none;
+  }
+}
+
+@media (max-width: 540px) {
+  [data-camera] .where {
+    gap: 6px;
+    padding-inline: 6px;
+  }
+  [data-camera] .activeMedia svg {
+    display: block;
+  }
+  [data-camera] .activeMedia span,
+  [data-camera] .where:has(.activeMedia) .mark,
+  [data-camera] .query span {
+    display: none;
+  }
+  [data-camera] .query {
+    padding: 0 3px;
+    flex: none;
   }
 }

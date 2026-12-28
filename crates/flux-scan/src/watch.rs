@@ -172,7 +172,14 @@ pub(crate) fn watch(inner: &Arc<Inner>, library_id: Id, with_catch_up: bool) -> 
         return Ok(());
     }
     let inner2 = inner.clone();
-    let mode = inner.opts.startup;
+    // The journal snapshot is for the video file graph. Photo roots
+    // catch up with a stat-only diff on unchanged entries.
+    let mode = match inner.opts.startup {
+        StartupCatchUp::MilleResume if roots.iter().any(|r| r.library_kind.has_timeline()) => {
+            StartupCatchUp::QuickScan
+        }
+        mode => mode,
+    };
     let _ = std::thread::Builder::new()
         .name(format!("flux-scan-catchup-{library_id}"))
         .spawn(move || catch_up(&inner2, library_id, mode));
@@ -372,6 +379,14 @@ fn map_event(map: &RootMap, ev: FsChangeEvent, dirs: &mut BTreeSet<PathBuf>, ful
             };
             if rel.is_empty() {
                 dirs.insert(root.clone());
+                return;
+            }
+            // A rule can change the visibility of known descendants that
+            // a scoped parent rescan would deliberately skip.
+            if matches!(rel.rsplit('/').next(), Some(".ignore" | ".plexignore"))
+                && !flux_names::is_ignored(Path::new(paths::parent_rel(&rel)))
+            {
+                *full = true;
                 return;
             }
             if paths::has_hidden_component(&rel) || flux_names::is_ignored(Path::new(&rel)) {

@@ -618,7 +618,7 @@ impl Planner {
 
     /// Name a work's files by the standard scheme.
     fn work(&mut self, facts: &Facts, w: &Work) {
-        if w.library_kind == "videos" {
+        if matches!(w.library_kind.as_str(), "videos" | "photos_videos") {
             self.skip(
                 None,
                 Some(w.id),

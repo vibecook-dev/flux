@@ -101,10 +101,16 @@ final class FluxAPITests: XCTestCase {
                 let home: Home
                 let page: ItemPage
                 let folder: FolderPage
+                let photos: PhotoPage
+                let camera: CameraPage
+                let photoFolders: PhotoFolderPage
+                let month: PhotoMonth
                 let detail: MediaItem
                 enum CodingKeys: String, CodingKey {
                     case server = "ServerInfo", library = "Library", home = "Home"
                     case page = "PageItemSummary", folder = "FolderPage", detail = "ItemDetail"
+                    case photos = "PhotoPage", month = "PhotoMonth", photoFolders = "PhotoFolderPage"
+                    case camera = "MediaPage"
                 }
             }
             let samples: Samples
@@ -114,11 +120,39 @@ final class FluxAPITests: XCTestCase {
         let file = root.appendingPathComponent("web/src/api/__golden__/golden.json")
         let fixture: Fixture = try decodeSample(String(contentsOf: file, encoding: .utf8))
         let samples = fixture.samples
+        XCTAssertEqual(samples.camera.items, samples.photos.photos)
+        XCTAssertEqual(samples.camera.directory?.at.folder, "3/Trips")
+        XCTAssertEqual(samples.camera.directory?.folders.first?.itemCount, 129)
+        XCTAssertEqual(samples.camera.colourPending, 3)
+        XCTAssertEqual(samples.camera.colourPaused, true)
+        XCTAssertNil(samples.camera.windowPage.older)
+        XCTAssertNil(samples.camera.windowPage.newer)
+        let middle = CameraPage(items: samples.camera.items, offset: 96, total: 210,
+                                directory: nil, colourPending: nil, colourPaused: nil)
+        XCTAssertEqual(middle.windowPage.newer, "0")
+        XCTAssertEqual(middle.windowPage.older, "98")
         XCTAssertEqual(samples.server.you?.role, "owner")
         XCTAssertEqual(samples.library.itemCount, 10)
         XCTAssertEqual(samples.home.continueWatching.first?.progress?.positionMs, 1000)
         XCTAssertEqual(samples.page.items.first?.assets, [])
         XCTAssertEqual(samples.folder.folders.first?.itemCount, 4)
+        let photo = try XCTUnwrap(samples.photos.photos.first)
+        XCTAssertEqual(photo.taken, 20240229235959)
+        XCTAssertTrue(photo.fromExif)
+        XCTAssertFalse(photo.metadataPending)
+        XCTAssertEqual(samples.photoFolders.folders.first?.cover.id, photo.id)
+        XCTAssertEqual(samples.photoFolders.folders.first?.name, "2024")
+        XCTAssertEqual(photo.month, samples.month.month)
+        XCTAssertFalse(photo.dateLabel.isEmpty)
+        XCTAssertFalse(samples.month.label.isEmpty)
+        let api = FluxAPI(baseURL: try ServerAddress("https://server.test").baseURL, deviceKey: "secret")
+        XCTAssertEqual(try api.photoURL(photo, size: .thumb).absoluteString, "https://server.test/api/v1/photos/12/thumb?v=1-a-b")
+        XCTAssertEqual(try api.photoURL(photo, size: .preview).path, "/api/v1/photos/12/preview")
+        let clip = try XCTUnwrap(samples.photos.photos.last)
+        XCTAssertEqual(clip.video?.itemId, 27)
+        XCTAssertEqual(clip.video?.durationMs, 2500)
+        XCTAssertEqual(clip.video?.fromContainer, true)
+        XCTAssertEqual(try api.photoURL(clip, size: .thumb).absoluteString, "https://server.test/api/v1/art/96?w=480")
         XCTAssertEqual(samples.detail.assets.first?.probe?.tracks.first?.isDefault, true)
         XCTAssertEqual(samples.detail.assets.first?.subtitleFiles.first?.track, 1048580)
     }
@@ -138,6 +172,16 @@ final class FluxAPITests: XCTestCase {
         let api = FluxAPI(baseURL: link.baseURL, deviceKey: key, session: session)
         _ = try await api.search("A+B & C")
         _ = try await api.items(libraryID: 7, cursor: "a&+é #")
+        _ = try await api.photoMonths(libraryID: 9)
+        _ = try await api.photoFolders(libraryID: 9, search: "A&B")
+        _ = try await api.photos(libraryID: 9, folder: 14, cursor: "next.25")
+        _ = try await api.cameraPage(libraryID: 9, query: CameraQuery(folder: ""))
+        _ = try await api.cameraPage(libraryID: 9, query: CameraQuery(sort: .colour), media: .photos)
+        _ = try await api.photoExtension(libraryID: 9, folderID: nil,
+                                         query: CameraQuery(folder: "3/A&B", sort: .longest, show: .progress, search: "A+B"),
+                                         media: .videos, cursor: "96")
+        _ = try await api.photos(libraryID: 9, month: 202402)
+        _ = try await api.photos(libraryID: 9, month: 202402, cursor: "n.20240229235959.1")
         try await api.markWatched(42, watched: true)
         do {
             _ = try await api.item(42)
@@ -171,6 +215,21 @@ private final class TestTransport: URLProtocol {
         case ("GET", "/api/v1/libraries/7/items"):
             XCTAssertTrue(url.query?.contains("cursor=a%26%2B%C3%A9%20%23") == true)
             (status, body) = (200, #"{"items":[],"next":null,"total":0}"#)
+        case ("GET", "/api/v1/libraries/9/media"):
+            XCTAssertTrue([
+                "folder=&sort=title&offset=0&limit=96",
+                "media=photos&sort=colour&offset=0&limit=96",
+                "folder=3/A%26B&media=videos&sort=-duration&show=progress&q=A%2BB&offset=96&limit=96",
+            ].contains(url.query ?? ""))
+            (status, body) = (200, #"{"items":[],"offset":0,"total":0}"#)
+        case ("GET", "/api/v1/libraries/9/photos/months"):
+            (status, body) = (200, "[]")
+        case ("GET", "/api/v1/libraries/9/photos/folders"):
+            XCTAssertEqual(url.query, "q=A%26B&limit=48")
+            (status, body) = (200, #"{"folders":[],"previous":null,"next":null}"#)
+        case ("GET", "/api/v1/libraries/9/photos"):
+            XCTAssertTrue(["month=202402&limit=96", "cursor=n.20240229235959.1&limit=96", "folder=14&cursor=next.25&limit=96"].contains(url.query ?? ""))
+            (status, body) = (200, #"{"photos":[],"newer":null,"older":null}"#)
         case ("POST", "/api/v1/items/42/watched"):
             (status, body) = (204, "")
         case ("GET", "/api/v1/items/42"):

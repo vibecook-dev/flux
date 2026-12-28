@@ -345,9 +345,15 @@ fn library_row(
             }
         }
     }
-    let (seen, probed, item_count) = match counts {
-        Some(cache) => cache.get(c, id)?,
-        None => count_library(c, id)?,
+    let kind = parse_library_kind(kind)?;
+    let (seen, probed, item_count) = if kind.has_timeline() {
+        let n = crate::photos::count(c, id)?;
+        (n, n, n)
+    } else {
+        match counts {
+            Some(cache) => cache.get(c, id)?,
+            None => count_library(c, id)?,
+        }
     };
     status.files_seen = seen.max(0) as u64;
     // At rest, the total is what the catalog tracks.
@@ -356,7 +362,7 @@ fn library_row(
     Ok(Library {
         id,
         name,
-        kind: parse_library_kind(kind)?,
+        kind,
         roots,
         item_count: item_count.max(0) as u64,
         scan: status,
@@ -1172,7 +1178,7 @@ impl Default for FolderQuery {
 
 /// The last part of a root's path, its name in the folder view
 /// (`D:\Home Videos` → "Home Videos", `/srv/media/` → "media").
-fn root_name(path: &str) -> String {
+pub(crate) fn root_name(path: &str) -> String {
     let trimmed = path.trim_end_matches(['/', '\\']);
     match trimmed.rsplit(['/', '\\']).next() {
         Some(last) if !last.is_empty() => last.to_string(),
@@ -1878,7 +1884,12 @@ pub fn home(c: &Connection, user: Option<Id>, limit: u32) -> Result<Home> {
     // Per library through `item_top_lib_added`; the all-libraries row is
     // the merge of those (no global index to maintain on every insert).
     let libs: Vec<(Id, String)> = {
-        let mut stmt = c.prepare_cached("SELECT id, name FROM library ORDER BY name, id")?;
+        // A camera roll may have thousands of home videos and can never
+        // contribute a movie or show. Do not walk its entire added index
+        // looking for a match on every visit to the home screen.
+        let mut stmt = c.prepare_cached(
+            "SELECT id, name FROM library WHERE kind IN ('movies','shows','mixed') ORDER BY name, id",
+        )?;
         let it = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         it.collect::<rusqlite::Result<_>>()?
     };

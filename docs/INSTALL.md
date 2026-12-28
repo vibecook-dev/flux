@@ -291,7 +291,7 @@ lan = "0.0.0.0:8097"                    # leave out to listen on 127.0.0.1 only
 
 [[library]]
 name = "Movies"
-kind = "movies"                         # movies | shows | mixed | videos
+kind = "movies"                         # movies | shows | mixed | videos | photos | photos_videos
 path = "/srv/media/movies"
 
 [[library]]
@@ -765,11 +765,12 @@ attaches the matching source tarball.
 The first time flux runs it has no libraries, and its page offers *Set up
 flux*: three steps, which you can come back to from the Libraries screen.
 
-1. **Your films and shows.** Pick folders on the computer flux runs on: its
-   home folder, drives and mounted shares come first, or type a path. flux
-   counts the videos in a folder (by their names; it opens no files), says
-   whether they look like films, TV shows or both, and suggests the
-   library's name and kind.
+1. **Your media.** Pick folders on the computer flux runs on. Its home folder,
+   drives and mounted shares come first, or type a path. flux estimates the
+   number of videos and images by filename and suggests a name and kind.
+   Choose [Photos & Videos](PHOTOS.md) for a combined library with **All**, **Photos**
+   and **Videos** filters, or **Photos** for still pictures. Anyone who can browse
+   this server can see the photos and download originals with their metadata.
 2. **Playback.** Whether flux found ffmpeg, and which encoder converts video.
    Without ffmpeg flux plays only what a device can play as it is; this step
    says how to install it on this system.

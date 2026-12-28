@@ -98,7 +98,10 @@ pub fn parse(rel_path: &Path, siblings: &[&str], kind: LibraryKind) -> NameGuess
 /// [`parse`] with explicit options. A videos library never consults the
 /// fallback.
 pub fn parse_with(rel_path: &Path, siblings: &[&str], kind: LibraryKind, opts: ParseOptions) -> NameGuess {
-    if kind == LibraryKind::Videos {
+    if kind == LibraryKind::Photos {
+        return NameGuess::unknown();
+    }
+    if kind.home_videos() {
         return parse_video(rel_path, siblings.iter().copied());
     }
     let resolve::Resolved { mut guess, ctx } = resolve::resolve(rel_path, siblings, kind);

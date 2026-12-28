@@ -134,6 +134,7 @@ export interface Attachment {
 }
 
 export interface ProbeResult {
+  creation_time_s?: number;
   container: Container;
   duration_ms: number | null;
   bitrate: number | null;
@@ -156,8 +157,77 @@ export interface ProbeResult {
  * `videos`: home videos and clips, one item per file, browsed by folder
  * (`GET /libraries/{id}/folders`) and never matched against a metadata source.
  */
-export const LIBRARY_KINDS = ['movies', 'shows', 'mixed', 'videos'] as const;
+export const LIBRARY_KINDS = ['movies', 'shows', 'mixed', 'videos', 'photos', 'photos_videos'] as const;
 export type LibraryKind = (typeof LIBRARY_KINDS)[number];
+export const hasTimeline = (kind?: LibraryKind) => kind === 'photos' || kind === 'photos_videos';
+
+export const PHOTO_FILTERS = ['all', 'photos', 'videos'] as const;
+export type PhotoFilter = (typeof PHOTO_FILTERS)[number];
+
+export interface TimelineVideo {
+  item_id: Id;
+  duration_ms: number | null;
+  art_url: string | null;
+  from_container: boolean;
+}
+
+/** Photo IDs have their own namespace, separate from video item IDs. */
+export interface Photo {
+  id: Id;
+  video?: TimelineVideo;
+  name: string;
+  /** Camera-local YYYYMMDDhhmmss, or UTC file mtime. */
+  taken: number;
+  from_exif: boolean;
+  metadata_pending: boolean;
+  width: number;
+  height: number;
+  bytes: number;
+  format: string;
+  available: boolean;
+  version: string;
+}
+
+export interface PhotoPage {
+  photos: Photo[];
+  older: string | null;
+  newer: string | null;
+}
+
+/** The regular browser adds lens and per-viewer data to timeline entries. */
+export interface MediaEntry extends Photo {
+  added_at: number;
+  blurhash?: string;
+  progress?: Progress;
+  badges?: string[];
+}
+
+export interface MediaPage {
+  items: MediaEntry[];
+  offset: number;
+  total: number;
+  directory?: { at: FolderRef; parents: FolderRef[]; folders: FolderEntry[] };
+  colour_pending?: number;
+  colour_paused?: boolean;
+}
+
+export interface PhotoFolder {
+  id: Id;
+  path: string;
+  count: number;
+  cover: Photo;
+}
+
+export interface PhotoFolderPage {
+  folders: PhotoFolder[];
+  previous: string | null;
+  next: string | null;
+}
+
+export interface PhotoMonth {
+  month: number;
+  count: number;
+}
 
 export const GUESS_KINDS = ['movie', 'episode', 'extra', 'sample', 'unknown'] as const;
 export type GuessKind = (typeof GUESS_KINDS)[number];
@@ -376,6 +446,10 @@ export type MetadataSource = (typeof METADATA_SOURCES)[number];
 
 export interface MetadataInfo {
   source: MetadataSource;
+}
+
+export interface EnableTimeline {
+  from: 'photos' | 'videos';
 }
 
 export interface CreateLibrary {
@@ -800,18 +874,20 @@ export interface BrowseResult {
 export interface BrowseFolder {
   name: string;
   path: string;
-  /** Videos in it and two levels below, up to 1,000; null when counting ran out of time. */
+  /** Counts here and two levels below share a 1,000-file sample. Both are null on timeout. */
   videos: number | null;
+  photos?: number | null;
 }
 
-/** A folder's videos, read by name. */
+/** A sample of photos and videos identified by filename alone. */
 export interface FolderSummary {
   videos: number;
-  /** There are more than were looked at. */
+  photos?: number;
+  /** The sample reached the time or file limit. */
   more: boolean;
   films: number;
   episodes: number;
-  /** The library kind that fits, if there are videos. */
+  /** Suggested library kind, if the sample contains media. */
   kind: LibraryKind | null;
   /** The library that already has this folder, or one inside or around it. */
   taken_by: string | null;

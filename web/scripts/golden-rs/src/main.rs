@@ -126,6 +126,7 @@ fn probe() -> ProbeResult {
         faststart: None,
         needs_frame_sei: false,
         warnings: vec!["example warning".into()],
+        creation_time_s: None,
         probe_version: PROBE_VERSION,
         bytes_read: 131_072,
         reads: 3,
@@ -615,7 +616,10 @@ fn main() {
             Aac, Ac3, Eac3, TrueHd, Dts, Flac, Opus, Vorbis, Mp3, Mp2, Pcm, Alac, Wma, WmaPro, RealAudio,
             Subrip, Ass, Ssa, WebVtt, MovText, Pgs, VobSub, DvbSub, Other),
         "HdrFormat": variants!(HdrFormat: Sdr, Hdr10, Hdr10Plus, Hlg, DolbyVision),
-        "LibraryKind": variants!(LibraryKind: Movies, Shows, Mixed, Videos),
+        "LibraryKind": variants!(LibraryKind: Movies, Shows, Mixed, Videos, Photos, PhotosVideos),
+        "PhotoFilter": variants!(PhotoFilter: All, Photos, Videos),
+        "MediaSort": variants!(MediaSort: Title, TitleDesc, Newest, Oldest, Added, Longest, Shortest, Colour),
+        "MediaShow": variants!(MediaShow: All, Unwatched, Progress, New, UltraHd, Hdr),
         "GuessKind": variants!(GuessKind: Movie, Episode, Extra, Sample, Unknown),
         "ExtraKind": variants!(ExtraKind: Trailer, Featurette, BehindTheScenes, DeletedScene, Interview, Short, Scene, Other),
         "DeliveryFormat": variants!(DeliveryFormat: ProgressiveFile, HlsFmp4, HlsTs),
@@ -771,7 +775,7 @@ fn main() {
         evidence: vec!["fast path".into()],
     };
 
-    let samples = json!({
+    let mut samples = json!({
         "ServerInfo": v(&ServerInfo {
             name: "flux".into(),
             version: "0.1.0".into(),
@@ -895,10 +899,10 @@ fn main() {
             path: Some("/Volumes/Media".into()),
             parent: Some("/Volumes".into()),
             folders: vec![
-                BrowseFolder { name: "Films".into(), path: "/Volumes/Media/Films".into(), videos: Some(412) },
-                BrowseFolder { name: "Archive".into(), path: "/Volumes/Media/Archive".into(), videos: None },
+                BrowseFolder { name: "Films".into(), path: "/Volumes/Media/Films".into(), videos: Some(412), photos: Some(0) },
+                BrowseFolder { name: "Archive".into(), path: "/Volumes/Media/Archive".into(), videos: None, photos: None },
             ],
-            here: Some(FolderSummary { videos: 600, more: true, films: 410, episodes: 120, kind: Some(LibraryKind::Mixed), taken_by: None }),
+            here: Some(FolderSummary { videos: 600, photos: 0, more: true, films: 410, episodes: 120, kind: Some(LibraryKind::Mixed), taken_by: None }),
         }),
         "Addresses": v(&Addresses { local: "http://localhost:8096".into(), lan: vec!["http://192.168.1.20:8097".into()] }),
         "AgentItemDetail": v(&agent_item_detail(&name_guess)),
@@ -949,6 +953,82 @@ fn main() {
         }),
         "NameGuess": v(&name_guess),
     });
+
+    let photo = Photo {
+        id: 12,
+        video: None,
+        name: "IMG_0012.jpg".into(),
+        taken: 20240229235959,
+        from_exif: true,
+        metadata_pending: false,
+        width: 3024,
+        height: 4032,
+        bytes: 4000000,
+        format: "jpeg".into(),
+        available: true,
+        version: "1-a-b".into(),
+    };
+    let clip = Photo {
+        id: 13,
+        video: Some(TimelineVideo {
+            item_id: 27,
+            duration_ms: Some(2500),
+            art_url: Some("/api/v1/art/96".into()),
+            from_container: true,
+        }),
+        name: "Clip.mov".into(),
+        taken: 20240228235959,
+        from_exif: false,
+        width: 1920,
+        height: 1080,
+        format: "mov".into(),
+        version: "1-c-d".into(),
+        ..photo.clone()
+    };
+    samples["EnableTimeline"] = v(&EnableTimeline { from: LibraryKind::Videos });
+    samples["MediaPage"] = v(&MediaPage {
+        items: vec![
+            MediaEntry {
+                photo: photo.clone(),
+                added_at: 1709251200000,
+                progress: None,
+                blurhash: Some("00H~tN".into()),
+                badges: vec![],
+            },
+            MediaEntry {
+                photo: clip.clone(),
+                added_at: 1709251201000,
+                progress: Some(Progress { position_ms: 500, duration_ms: 2500, watched: false, updated_at: 1709251240000 }),
+                blurhash: None,
+                badges: vec!["1080p".into()],
+            },
+        ],
+        total: 2,
+        offset: 0,
+        directory: Some(MediaDirectory {
+            at: FolderRef { folder: "3/Trips".into(), name: "Trips".into() },
+            parents: vec![FolderRef { folder: String::new(), name: "Camera".into() }],
+            folders: vec![FolderEntry { folder: "3/Trips/2024".into(), name: "2024".into(), item_count: 129 }],
+        }),
+        colour_pending: Some(3),
+        colour_paused: true,
+    });
+    samples["PhotoPage"] = v(&PhotoPage {
+        photos: vec![photo.clone(), clip],
+        older: Some("o.20240228235959.13".into()),
+        newer: None,
+    });
+    samples["PhotoFolderPage"] = v(&PhotoFolderPage {
+        folders: vec![PhotoFolder {
+            id: 14,
+            path: "Trips/2024".into(),
+            count: 129,
+            cover: photo,
+        }],
+        previous: None,
+        next: Some("f.14".into()),
+    });
+    samples["PhotoMonth"] = v(&PhotoMonth { month: 202402, count: 129 });
 
     let out = json!({
         "enums": enums,

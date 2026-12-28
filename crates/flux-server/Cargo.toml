@@ -23,12 +23,13 @@ default = ["jemalloc"]
 # Global allocator of the binary: jemalloc for Rust and SQLite, returning
 # freed memory (src/alloc.rs; docs/prototype/server.md "Phase E: memory").
 # `--no-default-features` builds with the system allocator. Not on Windows.
-jemalloc = ["dep:tikv-jemallocator", "dep:tikv-jemalloc-sys", "dep:rusqlite"]
+jemalloc = ["dep:tikv-jemallocator", "dep:tikv-jemalloc-sys"]
 
 [dependencies]
 flux-core = { workspace = true, features = ["schema"] }
 flux-catalog.workspace = true
 flux-scan.workspace = true
+flux-photo.workspace = true
 flux-hls.workspace = true
 flux-meta.workspace = true
 flux-net.workspace = true
@@ -42,7 +43,7 @@ serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tokio.workspace = true
-tokio-util.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
 bytes.workspace = true
 futures.workspace = true
 axum.workspace = true
@@ -71,8 +72,8 @@ tar = { version = "0.4", default-features = false }
 crc32fast = "1.5"
 # Owner links, owner devices' keys and the data dir's owner key (src/devices.rs).
 getrandom = "0.3"
-# Only to point SQLite's allocator at jemalloc (same crate as flux-catalog's).
-rusqlite = { workspace = true, optional = true }
+# Disposable photo cache, separate from the catalog and its backups.
+rusqlite.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
 tikv-jemallocator = { workspace = true, optional = true }

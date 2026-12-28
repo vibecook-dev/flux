@@ -435,10 +435,13 @@ fn unmatched(guess: &NameGuess, rel_path: &str) -> Placement {
 
 /// Decide where a file of a library of `kind` (under root `root_id`)
 /// belongs (no I/O). In a videos library every file is a video of its own
-/// ([`place_video`]); every other kind follows [`place`].
+/// ([`place_video`]). Photo libraries bypass video grouping entirely.
 pub fn place_in(kind: LibraryKind, root_id: Id, guess: &NameGuess, rel_path: &str) -> Placement {
     match kind {
-        LibraryKind::Videos => place_video(root_id, guess, rel_path),
+        LibraryKind::Videos | LibraryKind::PhotosVideos => place_video(root_id, guess, rel_path),
+        LibraryKind::Photos => Placement::Ignore {
+            reason: "photo library",
+        },
         LibraryKind::Movies | LibraryKind::Shows | LibraryKind::Mixed => place(guess, rel_path),
     }
 }

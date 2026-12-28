@@ -396,6 +396,11 @@ pub(crate) fn apply_batch(
     job_max_attempts: u32,
 ) -> Result<ApplyOutcome> {
     let (mut ap, unavailable) = Apply::new(conn, b.root_id, grace_ms, job_max_attempts)?;
+    if ap.kind == LibraryKind::Photos {
+        return Err(CatalogError::Invalid(
+            "Cannot apply a video batch to a photo root".into(),
+        ));
+    }
     let now = ap.r.now;
     ap.expect = b.expect.iter().map(|e| (e.file_id, e.clone())).collect();
     if unavailable {
@@ -1881,6 +1886,7 @@ pub(crate) fn recompute(
             }
         }
     }
+    crate::photos::sync_videos(conn, &t.leaves)?;
 
     // Seasons, then shows: a parent is as available as its best child.
     let mut shows: BTreeSet<Id> = BTreeSet::new();

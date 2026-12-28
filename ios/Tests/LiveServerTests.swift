@@ -35,6 +35,10 @@ final class LiveServerTests: XCTestCase {
         } catch FluxError.http(410, _) {}
 
         let libraries = try await waitForScan(api)
+        let photos = try XCTUnwrap(libraries.first { $0.kind == "photos" })
+        try await checkPhotos(api, photos.id)
+        let roll = try XCTUnwrap(libraries.first { $0.combinesMedia })
+        try await checkTimeline(api, roll.id)
         let videos = try XCTUnwrap(libraries.first { $0.kind == "videos" })
         try await checkPages(api, videos.id)
         let films = try XCTUnwrap(libraries.first { $0.kind == "movies" })
@@ -52,8 +56,9 @@ final class LiveServerTests: XCTestCase {
     private func waitForScan(_ api: FluxAPI) async throws -> [Library] {
         for _ in 0..<300 {
             let libraries = try await api.libraries()
-            if libraries.count == 3, libraries.allSatisfy({
-                $0.scan.state == "idle" && $0.itemCount == ($0.kind == "videos" ? 61 : 1)
+            let counts = ["videos": 61, "movies": 1, "shows": 1, "photos": 101, "photos_videos": 101]
+            if libraries.count == counts.count, libraries.allSatisfy({
+                $0.scan.state == "idle" && $0.itemCount == counts[$0.kind]
             }) {
                 return libraries
             }
@@ -62,6 +67,90 @@ final class LiveServerTests: XCTestCase {
         let state = try await api.libraries()
         XCTFail("Scan timed out: \(state.map { "\($0.name) \($0.scan.state) \($0.itemCount)" })")
         throw URLError(.timedOut)
+    }
+
+    private func checkTimeline(_ api: FluxAPI, _ libraryID: Int64) async throws {
+        let (months, all) = try await api.photoLanding(libraryID: libraryID, folder: nil, month: nil)
+        XCTAssertEqual(months.map(\.month), [202402, 202002])
+        XCTAssertEqual(all.photos.first?.name, "Clip.mp4")
+        XCTAssertEqual(months.map(\.count), [1, 100])
+        let root = try await api.cameraPage(libraryID: libraryID, query: CameraQuery(folder: ""))
+        XCTAssertTrue(root.items.isEmpty)
+        let children = try XCTUnwrap(root.directory?.folders)
+        XCTAssertEqual(children.map(\.name), ["Weekend", "Yearbook"])
+        let weekend = try XCTUnwrap(children.first)
+        XCTAssertEqual(weekend.itemCount, 2)
+        let yearbook = try XCTUnwrap(children.last)
+        try await checkSortedWindow(api, libraryID, folder: nil)
+        try await checkSortedWindow(api, libraryID, folder: yearbook.folder)
+        let scoped = try await api.cameraPage(libraryID: libraryID,
+                                              query: CameraQuery(folder: weekend.folder, sort: .colour), media: .photos)
+        XCTAssertEqual(scoped.items.map(\.name), ["Still.jpg"])
+        XCTAssertEqual(scoped.colourPending, 100)
+        XCTAssertEqual(scoped.colourPaused, true)
+        let (filtered, clips) = try await api.photoLanding(libraryID: libraryID, folder: nil, month: nil, media: .videos)
+        XCTAssertEqual(filtered, [PhotoMonth(month: 202402, count: 1)])
+        XCTAssertEqual(clips.photos.count, 1)
+        let video = try XCTUnwrap(clips.photos.first?.video)
+        XCTAssertTrue(video.fromContainer)
+        let item = try await api.item(video.itemId)
+        XCTAssertTrue(item.canPlay)
+        let result = try await api.photoFolders(libraryID: libraryID, search: "Weekend", media: .photos)
+        let folder = try XCTUnwrap(result.folders.first)
+        XCTAssertEqual(folder.count, 1)
+        XCTAssertNil(folder.cover.video)
+        let (_, inside) = try await api.photoLanding(libraryID: libraryID, folder: folder.id, month: nil, media: .videos)
+        XCTAssertEqual(inside.photos, clips.photos)
+    }
+
+    private func checkSortedWindow(_ api: FluxAPI, _ libraryID: Int64, folder: String?) async throws {
+        let query = CameraQuery(folder: folder, sort: .titleDescending)
+        let media: PhotoFilter = folder == nil ? .all : .photos
+        let first = try await api.cameraPage(libraryID: libraryID, query: query, media: media)
+        let expected = (1...99).reversed().map { "Yearbook \($0).jpg" } + (folder == nil ? ["Still.jpg", "Clip.mp4"] : [])
+        XCTAssertEqual(first.total, expected.count)
+        XCTAssertEqual(first.items.count, 96)
+        var window = PhotoWindow()
+        window.load(first.windowPage)
+        let edge = try XCTUnwrap(window.photos.last)
+        let next = try await api.photoExtension(libraryID: libraryID, folderID: nil, query: query,
+                                                media: media, cursor: XCTUnwrap(window.older))
+        window.load(next, extending: .older)
+        XCTAssertEqual(window.adjacent(to: edge.id, .older)?.name, "Yearbook 3.jpg")
+        XCTAssertEqual(window.photos.map(\.name), expected)
+        XCTAssertNil(window.older)
+        let previous = try await api.photoExtension(libraryID: libraryID, folderID: nil, query: query,
+                                                    media: media, cursor: XCTUnwrap(next.newer))
+        XCTAssertEqual(previous, first.windowPage)
+    }
+
+    private func checkPhotos(_ api: FluxAPI, _ libraryID: Int64) async throws {
+        let (months, first) = try await api.photoLanding(libraryID: libraryID, folder: nil, month: 202002)
+        XCTAssertEqual(months, [PhotoMonth(month: 202002, count: 101)])
+        let last = try await api.photos(libraryID: libraryID, cursor: XCTUnwrap(first.older))
+        XCTAssertEqual(first.photos.count, 96)
+        XCTAssertEqual(last.photos.count, 5)
+        XCTAssertNil(last.older)
+        XCTAssertEqual(Set((first.photos + last.photos).map(\.id)).count, 101)
+        let reverse = try await api.photos(libraryID: libraryID, cursor: XCTUnwrap(last.newer))
+        XCTAssertEqual(reverse, first)
+        let page = try await api.photoFolders(libraryID: libraryID, search: "Day & Night")
+        let folder = try XCTUnwrap(page.folders.first)
+        XCTAssertEqual(folder.count, 101)
+        XCTAssertEqual(folder.cover.name, "View 1.jpg")
+        let (dates, inside) = try await api.photoLanding(libraryID: libraryID, folder: folder.id, month: nil)
+        XCTAssertTrue(dates.isEmpty)
+        XCTAssertEqual(inside.photos.first, folder.cover)
+        XCTAssertEqual(inside.photos.last?.name, "View 96.jpg")
+        let p = folder.cover
+        XCTAssertTrue(p.fromExif)
+        XCTAssertFalse(p.metadataPending)
+        XCTAssertEqual(p.width, 48)
+        XCTAssertEqual(p.height, 80)
+        for size in [FluxAPI.PhotoSize.thumb, .preview] {
+            let data = try await media(api.photoURL(p, size: size))
+            XCTAssertTrue(data.starts(with: [0xff, 0xd8, 0xff]))
+        }
     }
 
     private func checkPages(_ api: FluxAPI, _ libraryID: Int64) async throws {

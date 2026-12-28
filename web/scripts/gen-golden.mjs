@@ -27,7 +27,12 @@ writeFileSync(join(outDir, 'golden.json'), JSON.stringify(golden, null, 2) + '\n
 const TYPES = {
   ServerInfo: 'ServerInfo',
   CreateLibrary: 'CreateLibrary',
+  EnableTimeline: 'EnableTimeline',
   Library: 'Library',
+  PhotoPage: 'PhotoPage',
+  MediaPage: 'MediaPage',
+  PhotoMonth: 'PhotoMonth',
+  PhotoFolderPage: 'PhotoFolderPage',
   PageItemSummary: 'Page<ItemSummary>',
   ItemDetail: 'ItemDetail',
   Home: 'Home',

@@ -7,12 +7,14 @@
  */
 import { appPath } from '../app/base';
 import { matchRoute, navigate, setQuery } from '../app/router';
+import type { PhotoFilter } from '../api/types';
 import type { SpaceId } from '../api/space-list';
 import { parseShow, parseSort, type Show, type Sort } from '../lens/sections';
 
 export interface SpaceState {
   id: SpaceId;
   show: Show;
+  media: PhotoFilter;
   sort: Sort;
   text: string;
   /** Where this space lives (for Back from an overlay). */
@@ -29,7 +31,8 @@ export function spaceFor(pathname: string, search: string): SpaceState {
   const id: SpaceId =
     route?.route.name === 'library' ? Number(route.params.id) : route?.route.name === 'collection' ? `c${Number(route.params.id)}` : 'all';
   const q = new URLSearchParams(last.search);
-  return { id, show: parseShow(q.get('show')), sort: parseSort(q.get('sort')), text: q.get('q') ?? '', href: last.pathname + last.search };
+  const media = q.get('media');
+  return { id, media: media === 'photos' || media === 'videos' ? media : 'all', show: parseShow(q.get('show')), sort: parseSort(q.get('sort')), text: q.get('q') ?? '', href: last.pathname + last.search };
 }
 
 /** Where the last space you were in lives (its path and query), as an app path. */

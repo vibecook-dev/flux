@@ -67,6 +67,7 @@ pub(crate) struct RootResult {
     /// The whole root was walked and every directory answered.
     pub complete: bool,
     pub resume: Option<ResumeData>,
+    pub headers: Option<Box<crate::photos::Headers>>,
 }
 
 fn ms(t: Instant) -> u64 {
@@ -83,6 +84,7 @@ pub(crate) fn scan_root(
     let incomplete = RootResult {
         complete: false,
         resume: None,
+        headers: None,
     };
     let root_abs = PathBuf::from(&root.path);
     let p = &job.progress;
@@ -124,6 +126,18 @@ pub(crate) fn scan_root(
         )
         .ok();
     inner.progress_event(job);
+
+    if root.library_kind == flux_core::LibraryKind::Photos {
+        let (available, headers) = crate::photos::scan(inner, job, root, &device, &scope, None)?;
+        if available {
+            finish_root(inner, job, root, &st.canonical, root_started, cmds0);
+        }
+        // Photos have their own diff and don't save a video resume snapshot.
+        return Ok(RootResult {
+            headers,
+            ..incomplete
+        });
+    }
 
     // 3. The catalog's view of this root (of the requested directories,
     //    for a watcher batch: one index range per directory).
@@ -238,15 +252,35 @@ pub(crate) fn scan_root(
         metas: HashMap::new(),
     };
     let t = Instant::now();
-    let walked = match &scope {
-        Scope::Full(_) => w.walk_full(),
-        Scope::Dirs(dirs) => w.walk_dirs(dirs),
-    }
-    .and_then(|()| w.walk_links());
-    Progress::add(&p.walk_ns, ms(t));
-
     let finish = |ctx: &Arc<RootCtx>| {
         lock(&ctx.tx).take();
+    };
+    let mut headers = None;
+    let walked = if root.library_kind.has_timeline() {
+        // One listing. Images never enter video sibling groups, snapshot
+        // vectors or the parser. Clips use the existing worker pool and
+        // batcher. Both halves see exactly the same unread subtrees.
+        match crate::photos::scan(inner, job, root, &device, &scope, Some(&mut w)) {
+            Ok((true, pending)) => {
+                headers = pending;
+                w.flush();
+                Ok(())
+            }
+            result => {
+                ctx.pending.wait_zero();
+                finish(&ctx);
+                let _ = batcher.join();
+                return result.map(|_| incomplete);
+            }
+        }
+    } else {
+        let result = match &scope {
+            Scope::Full(_) => w.walk_full(),
+            Scope::Dirs(dirs) => w.walk_dirs(dirs),
+        }
+        .and_then(|()| w.walk_links());
+        Progress::add(&p.walk_ns, ms(t));
+        result
     };
     match walked {
         Ok(()) => {}
@@ -268,7 +302,7 @@ pub(crate) fn scan_root(
     // (u64::MAX: none walked yet). A compare-exchange loop, not
     // `fetch_update` (deprecated by Rust 1.99; `try_update` is newer than
     // the MSRV).
-    {
+    if !root.library_kind.has_timeline() {
         use std::sync::atomic::Ordering::Relaxed;
         let mut t = p.files_total.load(Relaxed);
         loop {
@@ -392,13 +426,38 @@ pub(crate) fn scan_root(
             .enqueue(inner, root.library_id, root.id, device.clone(), later);
     }
 
-    // 7. Bookkeeping: availability, scan record. The record is a write, so
+    finish_root(inner, job, root, &st.canonical, root_started, cmds0);
+    let complete = w.full && w.unread.is_empty();
+    let resume = w.resume.take().map(|entries| ResumeData {
+        root_id: root.id,
+        root: root_abs.clone(),
+        root_mtime_ms: st.mtime_ms,
+        entries,
+        history,
+    });
+    Ok(RootResult {
+        complete,
+        resume,
+        headers,
+    })
+}
+
+fn finish_root(
+    inner: &Inner,
+    job: &JobShared,
+    root: &RootInfo,
+    canonical: &Path,
+    root_started: i64,
+    cmds0: u64,
+) {
+    let p = &job.progress;
+    // Bookkeeping: availability, scan record. The record is a write, so
     //    it is kept only when this scan wrote anyway or clears an error: an
     //    unchanged rescan stays at zero writer commands. When the root last
     //    answered is kept in memory instead (`Scanner::root_last_seen`).
     inner.root_reachable(job, root);
     inner.root_seen(root);
-    crate::watch::ensure_watched(inner, root.library_id, &root_abs, &st.canonical);
+    crate::watch::ensure_watched(inner, root.library_id, Path::new(&root.path), canonical);
     let wrote = p.writer_commands.load(std::sync::atomic::Ordering::Relaxed) > cmds0;
     if wrote || root.last_scan_error.is_some() {
         Progress::add(&p.writer_commands, 1);
@@ -409,15 +468,6 @@ pub(crate) fn scan_root(
         };
         let _ = inner.catalog.writer().record_scan(root.id, rec).wait();
     }
-    let complete = w.full && w.unread.is_empty();
-    let resume = w.resume.take().map(|entries| ResumeData {
-        root_id: root.id,
-        root: root_abs.clone(),
-        root_mtime_ms: st.mtime_ms,
-        entries,
-        history,
-    });
-    Ok(RootResult { complete, resume })
 }
 
 /// Lookups built once from the snapshot.
@@ -568,7 +618,7 @@ struct OldRow {
     mtime_ns: i64,
 }
 
-struct Walk<'a> {
+pub(crate) struct Walk<'a> {
     ctx: &'a Arc<RootCtx>,
     root_abs: &'a Path,
     snapshot: &'a HashMap<String, FileRow>,
@@ -631,6 +681,26 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    pub(crate) fn begin_scope(&mut self, rel: &str) {
+        self.flush();
+        self.bases.push(rel.to_owned());
+        self.listed.insert(rel.to_owned());
+    }
+
+    pub(crate) fn photo_directory(&mut self, rel: &str) {
+        // A directory containing only images is not an empty mount point.
+        self.entries += 1;
+        self.with_entries.insert(rel.to_owned());
+    }
+
+    pub(crate) fn skip_known(&mut self, rel: &str) {
+        self.listed.remove(rel);
+    }
+
+    pub(crate) fn keep_unread(&mut self, rel: &str) {
+        self.unread.insert(rel.to_owned());
+    }
+
     fn options(&self, ignore: Option<Arc<IgnoreMatcher>>) -> ScanOptions {
         ScanOptions {
             parallelism: self.ctx.device.concurrency,
@@ -889,13 +959,17 @@ impl Walk<'_> {
         Visit::Continue
     }
 
-    fn visit(&mut self, dir: &DirCtx<'_>, e: &ScanEntry<'_>) -> Visit {
+    pub(crate) fn visit(&mut self, dir: &DirCtx<'_>, e: &ScanEntry<'_>) -> Visit {
         // Before anything else, so a hidden entry changes nothing the walk
         // decides (an empty listing, the resume snapshot, links).
         if e.name.as_encoded_bytes().first() == Some(&b'.') {
             return self.hidden(dir, e);
         }
-        if self.cur.as_ref().is_none_or(|g| g.id != dir.id) {
+        if self
+            .cur
+            .as_ref()
+            .is_none_or(|g| g.id != dir.id || g.abs != dir.path)
+        {
             self.flush();
             let rel = rel_of(self.root_abs, dir.path);
             if let Some(r) = &rel {
@@ -1497,7 +1571,7 @@ struct Reconciled {
 /// `.plexignore` / `.ignore` rules of the directories between the root and
 /// `dir` (exclusive): a directory scan starts below them, so walk_scan would
 /// not see them. `dir`'s own files are read by its listing.
-fn ancestor_ignores(root: &Path, dir_rel: &str) -> Option<Arc<IgnoreMatcher>> {
+pub(crate) fn ancestor_ignores(root: &Path, dir_rel: &str) -> Option<Arc<IgnoreMatcher>> {
     let mut m = IgnoreMatcher::new();
     let mut found = false;
     let mut at = root.to_path_buf();
@@ -1515,10 +1589,7 @@ fn ancestor_ignores(root: &Path, dir_rel: &str) -> Option<Arc<IgnoreMatcher>> {
     found.then(|| Arc::new(m))
 }
 
-/// Apply one batch, account for it, publish events. `files` = how many
-/// files it decides (for progress).
-pub(crate) fn apply(inner: &Arc<Inner>, job: &Arc<JobShared>, batch: ScanBatch, files: u64) {
-    let p = &job.progress;
+pub(crate) fn begin_bulk(inner: &Inner, job: &JobShared) {
     // The first write of a library scan gives the catalog writer its bulk
     // cache; the job ends bulk mode when it finishes (engine.rs), which
     // also truncates the WAL. A watcher batch writes a few rows: no switch.
@@ -1527,6 +1598,13 @@ pub(crate) fn apply(inner: &Arc<Inner>, job: &Arc<JobShared>, batch: ScanBatch, 
             tracing::debug!(error = %e, "begin_bulk failed");
         }
     }
+}
+
+/// Apply one batch, account for it, publish events. `files` = how many
+/// files it decides (for progress).
+pub(crate) fn apply(inner: &Arc<Inner>, job: &Arc<JobShared>, batch: ScanBatch, files: u64) {
+    let p = &job.progress;
+    begin_bulk(inner, job);
     let probed = probed_count(&batch.upserts);
     Progress::add(&p.writer_commands, 1);
     let t = Instant::now();

@@ -30,30 +30,47 @@ pub enum LibraryKind {
     /// versions or extras; only a true multi-part stack is one item) and
     /// nothing is matched against a metadata source.
     Videos,
+    /// Still images. Kept in their own timeline, outside the video item graph.
+    Photos,
+    /// One camera roll of photos and home videos. Each clip retains its
+    /// normal video item for playback and gets one timeline entry.
+    PhotosVideos,
 }
 
 impl LibraryKind {
     /// Every kind, in the order the API lists them.
-    pub const ALL: [LibraryKind; 4] = [
+    pub const ALL: [LibraryKind; 6] = [
         LibraryKind::Movies,
         LibraryKind::Shows,
         LibraryKind::Mixed,
         LibraryKind::Videos,
+        LibraryKind::Photos,
+        LibraryKind::PhotosVideos,
     ];
 
-    /// The wire and catalog name: `movies`, `shows`, `mixed`, `videos`.
+    /// The wire and catalog name.
     pub fn as_str(self) -> &'static str {
         match self {
             LibraryKind::Movies => "movies",
             LibraryKind::Shows => "shows",
             LibraryKind::Mixed => "mixed",
             LibraryKind::Videos => "videos",
+            LibraryKind::Photos => "photos",
+            LibraryKind::PhotosVideos => "photos_videos",
         }
     }
 
     /// Whether a metadata source (TMDB) may match this library's items.
     pub fn matches_metadata(self) -> bool {
-        self != LibraryKind::Videos
+        matches!(self, Self::Movies | Self::Shows | Self::Mixed)
+    }
+
+    pub fn has_timeline(self) -> bool {
+        matches!(self, Self::Photos | Self::PhotosVideos)
+    }
+
+    pub fn home_videos(self) -> bool {
+        matches!(self, Self::Videos | Self::PhotosVideos)
     }
 }
 
@@ -193,6 +210,8 @@ mod tests {
         }
         assert_eq!(LibraryKind::Videos.as_str(), "videos");
         assert!(!LibraryKind::Videos.matches_metadata());
+        assert!(!LibraryKind::PhotosVideos.matches_metadata());
+        assert!(LibraryKind::PhotosVideos.has_timeline() && LibraryKind::PhotosVideos.home_videos());
         assert!(LibraryKind::Mixed.matches_metadata());
     }
 }

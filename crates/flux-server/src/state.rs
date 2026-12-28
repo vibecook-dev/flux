@@ -34,6 +34,7 @@ pub struct AppState {
     pub events: EventBus,
     pub play: PlayState,
     pub art: Arc<ArtStore>,
+    pub(crate) photos: Arc<crate::photos::Store>,
     pub web: Option<WebUi>,
     pub users: Users,
     pub tailnet: TailnetView,

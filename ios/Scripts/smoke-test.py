@@ -17,8 +17,14 @@ def fixtures(root):
     movie = root / "Films/Solstice (2020).mp4"
     episode = root / "Shows/Afterglow/Season 01/Afterglow S01E01.mkv"
     videos = root / "Videos/Day & Night"
-    for folder in (movie.parent, episode.parent, videos):
+    photos = root / "Pictures/Day & Night"
+    roll = root / "Camera/Weekend"
+    for folder in (movie.parent, episode.parent, videos, photos, roll):
         folder.mkdir(parents=True)
+
+    photo = Path(__file__).resolve().parents[2] / "crates/flux-photo/tests/rotated.jpg"
+    for number in range(1, 102):
+        shutil.copyfile(photo, photos / f"View {number}.jpg")
 
     ffmpeg = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
     subprocess.run(ffmpeg + [
@@ -36,6 +42,14 @@ def fixtures(root):
         "-c:a:1", "aac", "-metadata:s:a:1", "language=fra", episode,
     ], check=True)
     shutil.copyfile(movie, videos / "Dawn.mp4")
+    shutil.copyfile(photo, roll / "Still.jpg")
+    # Cross a full 96-tile window in both the mixed gallery and a subfolder.
+    yearbook = roll.parent / "Yearbook"
+    yearbook.mkdir()
+    for number in range(1, 100):
+        shutil.copyfile(photo, yearbook / f"Yearbook {number}.jpg")
+    subprocess.run(ffmpeg + ["-i", movie, "-c", "copy", "-metadata", "creation_time=2024-02-01T00:00:00Z",
+                             roll / "Clip.mp4"], check=True)
     for number in range(1, 61):
         shutil.copyfile(movie, videos / f"Sunrise {number:02}.mp4")
 
@@ -68,6 +82,8 @@ def run(binary, root):
         "--library", f"Films:movies:{root / 'Films'}",
         "--library", f"Shows:shows:{root / 'Shows'}",
         "--library", f"Videos:videos:{root / 'Videos'}",
+        "--library", f"Pictures:photos:{root / 'Pictures'}",
+        "--library", f"Camera:photos_videos:{root / 'Camera'}",
     ]
     with subprocess.Popen(command, cwd=root, env=env) as server:
         try:

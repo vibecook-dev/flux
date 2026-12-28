@@ -1,0 +1,26 @@
+[package]
+name = "flux-photo"
+description = "Still image header probe and bounded photo renditions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flux-core.workspace = true
+fast_image_resize = { version = "6.2.0", features = ["image"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
+# Seek directly to metadata instead of reading large encoded image bodies.
+image-webp = "0.2.4"
+heifer-isobmff = "1.11.0"
+# Reduced IDCT for thumbnails, no nested thread pool.
+jpeg-decoder = { version = "0.3.2", default-features = false }
+jpeg-encoder = "0.7.1"
+kamadak-exif = "0.6.2"
+time = "0.3"
+zune-heic = "0.5.3"

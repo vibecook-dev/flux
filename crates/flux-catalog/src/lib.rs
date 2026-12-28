@@ -59,6 +59,7 @@ pub mod merge;
 pub mod metafiles;
 pub mod model;
 pub mod organize;
+pub mod photos;
 pub mod read;
 pub mod rekey;
 pub mod scan_support;

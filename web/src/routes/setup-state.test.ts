@@ -26,6 +26,11 @@ describe('the folder browser', () => {
   it('says what a folder holds', () => {
     const here = { videos: 532, more: false, films: 2, episodes: 520, kind: 'shows' as const, taken_by: null };
     expect(summaryLine(here)).toBe('532 videos, which look like TV shows.');
+    expect(summaryLine({ ...here, photos: 10 })).toBe('532 videos, which look like TV shows.');
+    expect(summaryLine({ ...here, videos: 0, photos: 200, kind: 'photos' })).toMatch(/^200 photos/);
+    expect(summaryLine({ ...here, videos: 0, photos: 600, more: true, kind: 'photos' })).toMatch(/^600\+ photos.*Photos & Videos/);
+    expect(summaryLine({ ...here, videos: 1, photos: 599, more: true, kind: 'photos_videos' })).toMatch(/^1 video · 599 photos \(sample\)/);
+    expect(summaryLine({ ...here, videos: 3, photos: 200, kind: 'photos_videos' })).toMatch(/^3 videos · 200 photos.*timeline/);
     expect(summaryLine({ ...here, videos: 600, more: true, kind: 'mixed' })).toBe('600+ videos, which look like films and shows.');
     expect(summaryLine({ ...here, videos: 0, kind: null })).toMatch(/^No videos/);
   });

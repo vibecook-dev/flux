@@ -41,11 +41,21 @@ export function deviceName(ua: string, touchPoints = 0): string {
 export const KIND_CHOICES: [LibraryKind, string][] = [
   ['movies', 'Films'],
   ['shows', 'TV shows'],
-  ['mixed', 'Both'],
+  ['mixed', 'Films & TV shows'],
   ['videos', 'Home videos & clips'],
+  ['photos', 'Photos'],
+  ['photos_videos', 'Photos & Videos'],
 ];
 
-const KIND_WORDS: Record<LibraryKind, string> = { movies: 'films', shows: 'TV shows', mixed: 'films and shows', videos: 'home videos' };
+const KIND_WORDS: Record<LibraryKind, string> = { movies: 'films', shows: 'TV shows', mixed: 'films and shows', videos: 'home videos', photos: 'photos', photos_videos: 'photos and home videos' };
+
+export function mediaLabel(videos: number | null, photos?: number | null, more = false): string {
+  if (!photos) return videosLabel(videos);
+  const label = `${formatCount(photos)}${!videos && (more || photos >= 1000) ? '+' : ''} ${photos === 1 ? 'photo' : 'photos'}`;
+  if (!videos) return label;
+  const partial = more || videos + photos >= 1000;
+  return `${videosLabel(videos)} · ${label}${partial ? ' (sample)' : ''}`;
+}
 
 /** "120 videos", "1,000+ videos", nothing when counting ran out of time. */
 export function videosLabel(n: number | null, cap = 1000): string {
@@ -57,7 +67,9 @@ export function videosLabel(n: number | null, cap = 1000): string {
 
 /** What a folder holds, in a line: "532 videos, which look like TV shows". */
 export function summaryLine(here: FolderSummary): string {
-  if (here.videos === 0) return 'No videos in this folder (or the folders in it) yet.';
+  if (here.kind === 'photos_videos') return `${mediaLabel(here.videos, here.photos, here.more)}. Browse by folder, wall, gallery or timeline. Switch between photos and videos at any time.`;
+  if (here.photos && (!here.videos || here.kind === 'photos')) return `${mediaLabel(here.videos, here.photos, here.more)}. Choose Photos & Videos to include home videos too.`;
+  if (here.videos === 0) return 'No videos or photos found in this folder or its subfolders.';
   const count = `${formatCount(here.videos)}${here.more ? '+' : ''} ${here.videos === 1 ? 'video' : 'videos'}`;
   return here.kind ? `${count}, which look like ${KIND_WORDS[here.kind]}.` : `${count}.`;
 }

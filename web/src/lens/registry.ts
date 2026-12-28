@@ -69,11 +69,38 @@ export const FOLDERS_LENS: LensDef = {
   id: 'folders',
   name: 'Folders',
   icon: LENS_ICONS.folders,
-  blurb: 'Home videos by folder, as they are on disk.',
+  blurb: 'Browse the folders and subfolders as they are on disk.',
   author: 'flux',
-  kinds: ['videos'],
+  kinds: ['videos', 'photos_videos'],
   load: () => Promise.reject(new Error('Folders is drawn by the shell')),
 };
+
+// The photo timeline is a separate view from the film-decade kit demo.
+// Keep the familiar lens IDs so a converted Videos library remembers its
+// previous Wall or Folders choice. The DOM Wall supports ranged loading.
+export const CAMERA_LENSES: LensDef[] = [
+  FOLDERS_LENS,
+  {
+    ...FIRST_PARTY.find((lens) => lens.id === 'wall')!,
+    kinds: ['photos_videos'],
+    blurb: 'See all your photos and videos together. Pinch or use + and − to change the grid size.',
+    load: () => import('./wall/wall').then((m) => m.wall),
+  },
+  {
+    ...FIRST_PARTY.find((lens) => lens.id === 'gallery')!,
+    kinds: ['photos_videos'],
+    blurb: 'Walk through an exhibition of your photos and videos.',
+  },
+  {
+    id: 'timeline',
+    name: 'Timeline',
+    icon: LENS_ICONS.timeline,
+    blurb: 'Browse by date, jump to any month and scroll in either direction.',
+    author: 'flux',
+    kinds: ['photos_videos'],
+    load: () => Promise.reject(new Error('The photo timeline is drawn by the shell')),
+  },
+];
 
 const KIT_EXAMPLES: { id: string; name: string; icon: keyof typeof LENS_ICONS; blurb: string }[] = [
   { id: 'tonight', name: 'Tonight', icon: 'deck', blurb: 'One title at a time, the rest waiting behind it. For nights you can’t decide.' },

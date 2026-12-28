@@ -94,9 +94,13 @@ actor ArtworkStore {
         network = URLSession(configuration: config)
     }
 
+    func cachedImage(at url: URL) -> UIImage? {
+        cache.object(forKey: url as NSURL)
+    }
+
     func image(at url: URL, width: Int) async throws -> UIImage {
         try Task.checkCancellation()
-        if let hit = cache.object(forKey: url as NSURL) { return hit }
+        if let hit = cachedImage(at: url) { return hit }
         let reader = UUID()
         let task = requests.join(url, reader: reader) {
             Task { try await self.download(url, width: width) }

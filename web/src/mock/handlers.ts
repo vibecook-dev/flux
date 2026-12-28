@@ -19,8 +19,13 @@ import type {
   Library,
   LibrarySort,
   MarkWatched,
+  MediaEntry,
+  MediaPage,
   MetadataSource,
   Page,
+  Photo,
+  PhotoMonth,
+  PhotoPage,
   PlanPreview,
   PlaybackPlan,
   PlayRequest,
@@ -41,11 +46,13 @@ import type {
   LibraryKind,
   OwnerLink,
 } from '../api/types';
-import { FOLDER_SORTS, ITEM_FILTERS, LIBRARY_SORTS } from '../api/types';
+import { FOLDER_SORTS, hasTimeline, ITEM_FILTERS, LIBRARY_SORTS } from '../api/types';
 import { channelLayout, codecShort, planLabel } from '../api/explain';
+import { asTile } from '../api/media-list';
+import { colourKey, foldWords, matchesShow, matchesText, parseShow, parseSort } from '../lens/sections';
 import { addOtherAudioTracks, predictPlan } from '../plan/predict';
 import { agentHandlers } from './agent';
-import { hash32 } from './art';
+import { hash32, wideSvg } from './art';
 import { artResponse } from './art-serve';
 import type { MockDb } from './db';
 import { mockFolderPage } from './folders';
@@ -185,7 +192,7 @@ export function createHandlers(db: MockDb, opts: MockOptions) {
     '/Users': [['james', 12]],
     '/Users/james': [['Desktop', 0], ['Downloads', 9], ['Movies', 3]],
     '/Volumes': [['Media', 1000], ['Backup', null]],
-    '/Volumes/Media': [['Films', 412], ['TV', 1000], ['Home Videos', 238]],
+    '/Volumes/Media': [['Films', 412], ['TV', 1000], ['Home Videos', 238], ['Pictures', 0], ['Camera', 240]],
     '/Volumes/Media/Films': [['Heat (1995)', 1], ['Alien (1979)', 1], ['Arrival (2016)', 1]],
     '/Volumes/Media/TV': [['Severance', 19], ['The Bear', 28], ['Slow Horses', 30]],
   };
@@ -193,6 +200,8 @@ export function createHandlers(db: MockDb, opts: MockOptions) {
     '/Volumes/Media': { films: 380, episodes: 220, kind: 'mixed' },
     '/Volumes/Media/Films': { films: 412, episodes: 0, kind: 'movies' },
     '/Volumes/Media/TV': { films: 0, episodes: 600, kind: 'shows' },
+    '/Volumes/Media/Camera': { films: 0, episodes: 0, kind: 'photos_videos' },
+    '/Volumes/Media/Pictures': { films: 0, episodes: 0, kind: 'photos' },
     '/Volumes/Media/Home Videos': { films: 4, episodes: 0, kind: 'videos' },
   };
   const browse = (path: string | null): BrowseResult => {
@@ -211,15 +220,50 @@ export function createHandlers(db: MockDb, opts: MockOptions) {
     const clean = path.length > 1 ? path.replace(/\/+$/, '') : path;
     const kids = FOLDERS[clean] ?? [];
     const k = KINDS[clean] ?? { films: 0, episodes: 0, kind: null };
-    const videos = kids.reduce((n, [, v]) => n + (v ?? 0), 0);
+    const photos = k.kind === 'photos_videos' ? 2160 : k.kind === 'photos' ? 2400 : 0;
+    const videos = k.kind === 'photos_videos' ? 240 : kids.reduce((n, [, v]) => n + (v ?? 0), 0);
     const taken = db.libraries.find((l) => !hidden.has(l.id) && l.roots.some((r) => r.path === clean || clean.startsWith(`${r.path}/`) || r.path.startsWith(`${clean}/`)));
     return {
       path: clean,
       parent: clean === '/' ? null : clean.slice(0, clean.lastIndexOf('/')) || '/',
-      folders: kids.map(([name, v]) => ({ name, path: `${clean === '/' ? '' : clean}/${name}`, videos: v })),
-      here: { videos: Math.min(videos, 600), more: videos > 600, films: k.films, episodes: k.episodes, kind: videos ? (k.kind ?? 'movies') : null, taken_by: taken?.name ?? null },
+      folders: kids.map(([name, v]) => ({ name, path: `${clean === '/' ? '' : clean}/${name}`, videos: v, photos: name === 'Pictures' || name === 'Camera' ? 1000 : 0 })),
+      here: { videos: Math.min(videos, 600), photos: Math.min(photos, 600), more: videos + photos > 600, films: k.films, episodes: k.episodes, kind: videos || photos ? (k.kind ?? 'movies') : null, taken_by: taken?.name ?? null },
     };
   };
+  // Each block of 120 pictures is a folder and a month. One clip per ten
+  // entries in a combined library. Map filtered positions in constant space.
+  const photoSelection = (lib: Library, query: URLSearchParams) => {
+    const mixed = lib.kind === 'photos_videos';
+    const media = query.get('media');
+    const videos = mixed ? Math.ceil(lib.item_count / 10) : 0;
+    const total = media === 'videos' ? videos : media === 'photos' ? lib.item_count - videos : lib.item_count;
+    const stride = mixed && media === 'videos' ? 12 : mixed && media === 'photos' ? 108 : 120;
+    const months: PhotoMonth[] = Array.from({ length: Math.ceil(total / stride) }, (_, i) => ({
+      month: (2025 - Math.floor(i / 12)) * 100 + 12 - i % 12,
+      count: Math.min(stride, total - i * stride),
+    }));
+    const at = (i: number) => mockPhoto(lib, stride === 120 ? i : stride === 12 ? i * 10 : Math.floor(i / 9) * 10 + i % 9 + 1);
+    return { total, stride, months, at };
+  };
+
+  const mockPhoto = (lib: Library, n: number): Photo => {
+    const id = lib.id * 10000 + n + 1;
+    const month = (2025 - Math.floor(n / 1440)) * 100 + 12 - Math.floor(n / 120) % 12;
+    const clip = lib.kind === 'photos_videos' && n % 10 === 0 ? db.libraryIds(lib.id, 'title')[n / 10] : undefined;
+    if (clip) return {
+      id, name: 'VID_' + id + '.mp4',
+      taken: month * 1e8 + (28 - Math.floor(n % 120 / 5)) * 1e6, from_exif: false, metadata_pending: false,
+      width: 1280, height: 720, bytes: 5245120, format: 'mp4', available: true, version: 'demo',
+      video: { item_id: clip, duration_ms: db.summary(clip)?.duration_ms ?? null, art_url: null, from_container: true },
+    };
+    return {
+      id, name: 'IMG_' + String(id).padStart(6, '0') + '.jpg',
+      taken: month * 1e8 + (28 - Math.floor(n % 120 / 5)) * 1e6,
+      from_exif: true, metadata_pending: false, width: 1280, height: 720,
+      bytes: 245120, format: 'jpeg', available: true, version: 'demo',
+    };
+  };
+
   const tools: MediaTools = {
     platform: 'macos aarch64',
     ffmpeg: opts.noFfmpeg
@@ -289,7 +333,7 @@ export function createHandlers(db: MockDb, opts: MockOptions) {
   const startScan = (lib: Library) => {
     if (lib.scan.state === 'scanning') return lib.scan;
     const fresh = lib.item_count === 0;
-    const total = fresh ? 180 : Math.max(lib.scan.files_seen, lib.item_count);
+    const total = fresh ? (hasTimeline(lib.kind) ? 2400 : 180) : Math.max(lib.scan.files_seen, lib.item_count);
     const unavailableRoots = lib.roots.filter((r) => db.rootAvailable.get(r.path) === false).map((r) => r.path);
     const reachable = unavailableRoots.length ? Math.round(total * 0.66) : total;
     const changed = fresh ? reachable : Math.max(3, Math.round(reachable * 0.002));
@@ -305,7 +349,12 @@ export function createHandlers(db: MockDb, opts: MockOptions) {
       const probeTarget = Math.min(changed, Math.round((s.files_seen / reachable) * changed) + probePerTick);
       const newlyProbed = Math.max(0, Math.min(probeTarget, changed) - s.files_probed);
       s.files_probed += newlyProbed;
-      if (fresh && newlyProbed > 0) {
+      if (fresh && hasTimeline(lib.kind)) {
+        const count = lib.item_count + newlyProbed;
+        if (lib.kind === 'photos_videos') db.addItems(lib.id, Math.ceil(count / 10) - Math.ceil(lib.item_count / 10));
+        lib.item_count = count;
+        s.items_added += newlyProbed;
+      } else if (fresh && newlyProbed > 0) {
         const added = db.addItems(lib.id, newlyProbed);
         s.items_added += added.length;
         broadcast({ type: 'items_changed', library_id: lib.id, added, updated: [], removed: [] });
@@ -453,12 +502,131 @@ export function createHandlers(db: MockDb, opts: MockOptions) {
       return HttpResponse.json(lib, { status: 201 });
     }),
 
+    http.post(u('/api/v1/libraries/:id/photos-videos'), async ({ params, request }) => {
+      await wait();
+      const lib = db.libraries.find((l) => l.id === Number(params.id));
+      if (!lib) return notFound('Library');
+      const { from } = await request.json() as { from: string };
+      if (lib.kind !== from || (from !== 'photos' && from !== 'videos')) return new HttpResponse('Invalid library kind', { status: 400 });
+      if (lib.scan.state === 'scanning') return new HttpResponse('Wait for the scan to finish.', { status: 409 });
+      const count = from === 'videos' ? lib.item_count * 10 : lib.item_count + Math.ceil(lib.item_count / 9);
+      lib.kind = 'photos_videos';
+      if (from === 'photos') db.addItems(lib.id, Math.ceil(count / 10));
+      lib.item_count = count;
+      startScan(lib);
+      return HttpResponse.json(lib);
+    }),
+
     http.post(u('/api/v1/libraries/:id/scan'), async ({ params }) => {
       await wait();
       const lib = db.libraries.find((l) => l.id === Number(params.id));
       if (!lib) return notFound('Library');
       return HttpResponse.json(startScan(lib));
     }),
+
+    http.get(u('/api/v1/libraries/:id/media'), async ({ params, request }) => {
+      await wait();
+      const lib = db.libraries.find((l) => l.id === Number(params.id) && l.kind === 'photos_videos');
+      if (!lib) return notFound('Camera library');
+      const q = new URL(request.url).searchParams;
+      const { total, stride, at, months } = photoSelection(lib, q);
+      const folder = q.get('folder');
+      const search = foldWords(q.get('q') ?? '');
+      const show = parseShow(q.get('show'));
+      const sort = parseSort(q.get('sort'));
+      const offset = Number(q.get('offset') ?? 0);
+      const limit = Math.min(960, Math.max(1, Number(q.get('limit') ?? 96)));
+      const root = { folder: '', name: lib.name };
+      const trips = months.map((_, i) => ({ folder: lib.id + '/Trip ' + (i + 1), name: 'Trip ' + (i + 1), item_count: 0 }));
+      const trip = trips.findIndex((t) => t.folder === folder);
+      if (folder && trip < 0) return notFound('Folder');
+      const matches: MediaEntry[] = [];
+      const now = Date.now();
+      for (let i = 0; i < total; ++i) {
+        const dir = Math.floor(i / stride);
+        if (folder && dir !== trip) continue;
+        const p = at(i);
+        const clip = p.video && db.summary(p.video.item_id);
+        if (p.video && clip) p.video.art_url = clip.poster?.url ?? null;
+        if (!p.video && (show === 'unwatched' || show === 'progress' || show === 'hdr')) continue;
+        const entry: MediaEntry = {
+          ...p, added_at: clip?.added_at ?? now - (p.id % 10000) * 3600000,
+          progress: clip?.progress ?? undefined, badges: clip?.badges, blurhash: clip?.poster?.blurhash ?? undefined,
+        };
+        const tile = asTile(entry);
+        if (!matchesShow(tile, show, now)) continue;
+        if (folder === '') trips[dir].item_count++;
+        else if (matchesText(tile, search)) matches.push(entry);
+      }
+      matches.sort((a, b) => {
+        switch (sort) {
+          case '-title': return b.name.localeCompare(a.name);
+          case 'title': return a.name.localeCompare(b.name);
+          case '-year': return b.taken - a.taken || b.id - a.id;
+          case 'year': return a.taken - b.taken || a.id - b.id;
+          case '-added': return b.added_at - a.added_at;
+          case 'colour': return colourKey(asTile(a)) - colourKey(asTile(b));
+          case '-duration':
+          case 'duration': {
+            const x = a.video?.duration_ms, y = b.video?.duration_ms;
+            if (x != null && y != null) return sort === 'duration' ? x - y : y - x;
+            if (x != null || y != null) return x != null ? -1 : 1;
+            return Number(!!b.video) - Number(!!a.video) || a.name.localeCompare(b.name);
+          }
+        }
+      });
+      const page: MediaPage = { offset, total: matches.length, items: matches.slice(offset, offset + limit) };
+      if (folder !== null) page.directory = {
+        at: trips[trip] ?? root, parents: folder ? [root] : [],
+        folders: folder ? [] : trips.filter((t) => t.item_count && search.every((word) => t.name.toLowerCase().includes(word))),
+      };
+      return HttpResponse.json(page);
+    }),
+
+    http.get(u('/api/v1/libraries/:id/photos/months'), async ({ params, request }) => {
+      await wait();
+      const lib = db.libraries.find((l) => l.id === Number(params.id) && hasTimeline(l.kind));
+      return lib ? HttpResponse.json(photoSelection(lib, new URL(request.url).searchParams).months) : notFound('Photo library');
+    }),
+
+    http.get(u('/api/v1/libraries/:id/photos/folders'), async ({ params, request }) => {
+      await wait();
+      const lib = db.libraries.find((l) => l.id === Number(params.id) && hasTimeline(l.kind));
+      if (!lib) return notFound('Photo library');
+      const q = new URL(request.url).searchParams.get('q')?.toLowerCase() ?? '';
+      const { months, stride, at } = photoSelection(lib, new URL(request.url).searchParams);
+      const folders = months.map((m, i) => ({
+        id: i + 1, path: 'Pictures/Trip ' + (i + 1), count: m.count, cover: at(i * stride),
+      }));
+      return HttpResponse.json({ folders: folders.filter((f) => f.path.toLowerCase().includes(q)), previous: null, next: null });
+    }),
+
+    http.get(u('/api/v1/libraries/:id/photos'), async ({ params, request }) => {
+      await wait();
+      const lib = db.libraries.find((l) => l.id === Number(params.id) && hasTimeline(l.kind));
+      if (!lib) return notFound('Photo library');
+      const q = new URL(request.url).searchParams;
+      const limit = Math.min(240, Math.max(1, Number(q.get('limit') ?? 96)));
+      const { months, stride, total: found, at } = photoSelection(lib, q);
+      const folder = Number(q.get('folder'));
+      const base = folder ? (folder - 1) * stride : 0;
+      const total = folder ? months[folder - 1]?.count ?? 0 : found;
+      const month = q.has('month') ? months.findIndex((m) => m.month <= Number(q.get('month'))) : 0;
+      const cursor = q.get('cursor');
+      const newer = cursor?.startsWith('n');
+      const edge = cursor ? Number(cursor.slice(1)) : month < 0 ? total : month * stride;
+      const start = newer ? Math.max(0, edge - limit) : edge;
+      const end = newer ? edge : Math.min(total, start + limit);
+      const page: PhotoPage = {
+        photos: Array.from({ length: end - start }, (_, i) => at(base + start + i)),
+        newer: start > 0 ? 'n' + start : null,
+        older: end < total ? 'o' + end : null,
+      };
+      return HttpResponse.json(page);
+    }),
+
+    http.get(u('/api/v1/photos/:id/:size'), ({ params }) =>
+      new HttpResponse(wideSvg({ seed: 'photo-' + String(params.id), source: 'generated' }), { headers: { 'Content-Type': 'image/svg+xml' } })),
 
     http.get(u('/api/v1/libraries/:id/items'), async ({ params, request }) => {
       await wait();

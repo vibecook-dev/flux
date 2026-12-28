@@ -3,6 +3,7 @@
  * Shapes are checked by tsc via golden.check.ts; this checks the values.
  */
 import { describe, expect, it } from 'vitest';
+import { MEDIA_SORTS, SHOWS } from '../lens/sections';
 import golden from './__golden__/golden.json';
 import { CODEC_NAMES, CONTAINER_NAMES, explainReason, HDR_NAMES, planLabel } from './explain';
 import type { PlaybackPlan, Reason } from './types';
@@ -20,6 +21,7 @@ import {
   ITEM_FILTERS,
   ITEM_KINDS,
   LIBRARY_KINDS,
+  PHOTO_FILTERS,
   LIBRARY_SORTS,
   METADATA_SOURCES,
   PLACE_KINDS,
@@ -54,6 +56,9 @@ describe('enum strings match serde', () => {
     ['Codec', CODECS],
     ['HdrFormat', HDR_FORMATS],
     ['LibraryKind', LIBRARY_KINDS],
+    ['PhotoFilter', PHOTO_FILTERS],
+    ['MediaSort', MEDIA_SORTS],
+    ['MediaShow', SHOWS],
     ['GuessKind', GUESS_KINDS],
     ['ExtraKind', EXTRA_KINDS],
     ['DeliveryFormat', DELIVERY_FORMATS],

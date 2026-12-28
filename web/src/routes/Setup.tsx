@@ -1,5 +1,5 @@
 /**
- * Setting flux up (Owners and Admins): the films and shows (a folder browser
+ * Setting flux up (Owners and Admins): the libraries (a folder browser
  * on the server, which suggests what kind of library a folder makes), then
  * playback (what ffmpeg can do there, and how to get it), then the other
  * devices (this network, anywhere with Tailscale, the installed app). The
@@ -15,15 +15,16 @@ import { formatCount } from '../api/format';
 import { keys, useAddresses, useLibraries, useMediaTools, useServer, useTailnet, useUpdateInfo } from '../api/queries';
 import { invalidateQueries, setQueryData } from '../api/query';
 import type { BrowseResult, Library, LibraryKind } from '../api/types';
+import { hasTimeline } from '../api/types';
 import { Icon } from '../components/Icon';
 import { QrCode } from '../components/QrCode';
 import styles from './Setup.module.css';
 import { Command, OwnerLinkHelp } from './OwnerLinkHelp';
-import { crumbs, encoderLine, ffmpegFix, KIND_CHOICES, lanSwitch, nameFor, summaryLine, videosLabel } from './setup-state';
+import { crumbs, encoderLine, ffmpegFix, KIND_CHOICES, lanSwitch, mediaLabel, nameFor, summaryLine } from './setup-state';
 
 type Step = 'media' | 'playback' | 'devices';
 const STEPS: [Step, string][] = [
-  ['media', 'Your films and shows'],
+  ['media', 'Your media'],
   ['playback', 'Playback'],
   ['devices', 'Other devices'],
 ];
@@ -63,7 +64,7 @@ export default function Setup() {
     <div className={styles.page}>
       <header className={styles.header}>
         <h1 className="display-l">Set up flux</h1>
-        <p className={styles.lede}>Three steps: your films and shows, playback, and the devices you watch on. You can come back here any time.</p>
+        <p className={styles.lede}>Add your media, check video playback and connect your devices. You can come back here any time.</p>
       </header>
       <div className={styles.layout}>
         <ol className={styles.steps}>
@@ -94,8 +95,8 @@ export default function Setup() {
 function MediaStep({ libraries, onNext }: { libraries: Library[]; onNext: () => void }) {
   return (
     <div className={styles.body}>
-      <h2 className="display-m">Your films and shows</h2>
-      <p className={styles.hint}>Pick the folder that holds them, on the computer flux runs on. flux only reads the files; it never changes or moves them.</p>
+      <h2 className="display-m">Your media</h2>
+      <p className={styles.hint}>Pick a folder of films, shows, home videos, photos or a mix of photos and videos on the server. flux leaves your files where they are and never edits them.</p>
       <FolderPicker />
       {libraries.length > 0 && (
         <div className={styles.added}>
@@ -103,11 +104,13 @@ function MediaStep({ libraries, onNext }: { libraries: Library[]; onNext: () => 
           <ul>
             {libraries.map((l) => (
               <li key={l.id}>
-                <Icon name={l.kind === 'shows' ? 'tv' : 'film'} />
+                <Icon name={hasTimeline(l.kind) ? 'photo' : l.kind === 'shows' ? 'tv' : 'film'} />
                 <span>
                   <b>{l.name}</b>
                   <small>
-                    {l.roots.map((r) => r.path).join(', ')} · {l.scan.state === 'scanning' ? `reading, ${formatCount(l.scan.files_seen)} files so far` : `${formatCount(l.item_count)} titles`}
+                    {l.roots.map((r) => r.path).join(', ')} · {l.scan.state === 'scanning'
+                      ? hasTimeline(l.kind) ? `${formatCount(l.scan.files_total ?? Math.max(l.scan.items_added, l.scan.files_seen))} files found` : `reading, ${formatCount(l.scan.files_seen)} files so far`
+                      : `${formatCount(l.item_count)} ${l.kind === 'photos_videos' ? 'items' : l.kind === 'photos' ? 'photos' : 'titles'}`}
                   </small>
                 </span>
               </li>
@@ -215,7 +218,7 @@ function FolderPicker() {
             <button type="button" onClick={() => go(f.path)}>
               <Icon name="folder" />
               <span>{f.name}</span>
-              <small>{videosLabel(f.videos)}</small>
+              <small>{mediaLabel(f.videos, f.photos)}</small>
             </button>
           </li>
         ))}
@@ -245,6 +248,7 @@ function FolderPicker() {
                   </label>
                 ))}
               </fieldset>
+              {hasTimeline(kind) && <p>Anyone who can browse this server can view photos and download originals, including any embedded location data.</p>}
               <button type="submit" className="btn btn-primary" disabled={adding || !name.trim()}>
                 {adding ? 'Adding…' : `Add ${name.trim() || 'this folder'}`}
               </button>
@@ -288,7 +292,7 @@ function PlaybackStep({ onNext }: { onNext: () => void }) {
     <div className={styles.body}>
       <h2 className="display-m">Playback</h2>
       <p className={styles.hint}>
-        Most files play as they are. For the rest (a codec a browser can’t play, picture subtitles, HDR on an SDR screen), flux converts on the fly with ffmpeg.
+        Most videos play as they are. For the rest (a codec a browser can’t play, picture subtitles, HDR on an SDR screen), flux converts on the fly with ffmpeg. Photos work without ffmpeg.
       </p>
       {!t && tools.error ? <p className={styles.error}>{message(tools.error, 'flux didn’t say what ffmpeg can do.')}</p> : null}
       {!t && !tools.error && <div className={`skeleton ${styles.skeleton}`} />}

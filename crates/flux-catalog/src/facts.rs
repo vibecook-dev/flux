@@ -304,6 +304,7 @@ mod tests {
             faststart: None,
             needs_frame_sei: false,
             warnings: vec![],
+            creation_time_s: None,
             probe_version: 1,
             bytes_read: 0,
             reads: 0,

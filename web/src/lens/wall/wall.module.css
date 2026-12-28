@@ -17,6 +17,57 @@
   display: none;
 }
 
+.mediaWall .art {
+  aspect-ratio: 1;
+}
+
+.mediaWall .art:has(.clip) > span:first-child {
+  align-self: center;
+  overflow: hidden;
+  max-height: 3.15em;
+  font-size: clamp(.7rem, 9cqi, 1.3rem);
+}
+
+.mediaWall .scroller {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  overflow-anchor: none;
+}
+
+.mediaWall .scroller::-webkit-scrollbar {
+  display: block;
+  width: 8px;
+}
+
+.mediaWall .content {
+  overflow: clip;
+}
+
+.clip {
+  position: absolute;
+  bottom: 12px;
+  right: 8px;
+  z-index: 4;
+  border-radius: var(--pill);
+  padding: 4px 8px;
+  background: rgb(0 0 0 / 68%);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.mediaWall[data-level='0'] .clip {
+  right: 3px;
+  bottom: 3px;
+  width: 19px;
+  height: 19px;
+  padding: 4px 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 0.6rem;
+}
+
 .content {
   position: relative;
   width: 100%;

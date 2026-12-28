@@ -13,7 +13,7 @@
 //! watch = true
 //! [[library]]
 //! name = "Movies"
-//! kind = "movies"            # movies | shows | mixed | videos
+//! kind = "movies"            # movies | shows | mixed | videos | photos | photos_videos
 //! path = "/srv/media/Movies"
 //! video_encoder = "auto"     # auto | videotoolbox | nvenc | qsv | vaapi | libx264
 //! max_video_transcodes = 0   # concurrent video transcodes; 0 = by encoder
@@ -50,10 +50,12 @@ fn parse_kind(s: &str) -> Result<LibraryKind, String> {
         "movies" | "movie" | "films" => Ok(LibraryKind::Movies),
         "shows" | "show" | "tv" | "series" => Ok(LibraryKind::Shows),
         "mixed" => Ok(LibraryKind::Mixed),
+        "photos" | "photo" | "images" | "pictures" => Ok(LibraryKind::Photos),
+        "photos_videos" | "photos-videos" | "photos-and-videos" => Ok(LibraryKind::PhotosVideos),
         // Home videos and clips: one item per file, browsed by folder.
         "videos" | "video" | "home" | "home-videos" | "personal" | "other" => Ok(LibraryKind::Videos),
         other => Err(format!(
-            "unknown library kind {other:?} (movies, shows, mixed or videos)"
+            "unknown library kind {other:?} (movies, shows, mixed, videos, photos or photos_videos)"
         )),
     }
 }
@@ -154,7 +156,7 @@ impl LocalRole {
 #[command(
     name = "flux-server",
     version,
-    about = "flux media server: browse, play and stream your movie and TV library",
+    about = "flux media server for films, shows, home videos and photos",
     after_help = "Examples:\n  flux-server --library Movies:movies:/srv/media/Movies --library TV:shows:/srv/media/TV\n  flux-server --config /etc/flux.toml\n  flux-server --check\n\nTOML keys are the long flags with '_' plus [[library]] tables {name, kind, path}.\nOn Windows, write paths in 'single quotes' or with forward slashes."
 )]
 pub struct Cli {
@@ -169,8 +171,9 @@ pub struct Cli {
     #[arg(long, env = "FLUX_DATA_DIR", value_name = "DIR", global = true)]
     pub data_dir: Option<PathBuf>,
     /// A library to create on first run (repeatable; ';'-separated in the
-    /// variable). KIND is movies, shows, mixed or videos (home videos and
-    /// clips: one item per file, browsed by folder, never matched).
+    /// variable). KIND is movies, shows, mixed, videos (home videos and
+    /// clips), photos (still images) or photos_videos (photos and home
+    /// videos on a shared timeline).
     #[arg(
         long = "library",
         env = "FLUX_LIBRARIES",

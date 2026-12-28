@@ -14,6 +14,7 @@ import styles from './LensHost.module.css';
 import type { Insets, LensContext, LensDef, LensEnv, LensView, Spot } from './types';
 
 export interface LensHostProps {
+  window?: LensContext['window'];
   def: LensDef;
   items: readonly ItemSummary[];
   total: number;
@@ -86,6 +87,9 @@ export function LensHost(props: LensHostProps) {
         if (motion) root.style.opacity = '0';
         host.append(root);
         const ctx: LensContext = {
+          get window() {
+            return live.current.window;
+          },
           get items() {
             return live.current.items;
           },

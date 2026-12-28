@@ -499,7 +499,7 @@ fn check(c: &Connection, file: Id, h: &FileHead, fix: Option<&FileFix>) -> Resul
     if f.is_empty() {
         return Ok(None);
     }
-    if h.library_kind == "videos"
+    if crate::model::parse_library_kind(&h.library_kind)?.home_videos()
         && f != (FileFix {
             kind: Some(FixKind::Ignore),
             ..FileFix::default()

@@ -37,6 +37,20 @@ struct HomeScreen: View {
                     }
                 }
                 .padding(.vertical, 14)
+            } else if feed.libraries.contains(where: { $0.hasTimeline }) {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    Text("Photo libraries").font(.title2.bold())
+                    ForEach(feed.libraries.filter { $0.hasTimeline }) { library in
+                        NavigationLink(value: LibraryRoute(library: library)) {
+                            Label(library.name, systemImage: "photo.on.rectangle.angled")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                                .background(Color.panel, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding()
             } else {
                 ContentUnavailableView(
                     "No titles yet", systemImage: "film.stack",

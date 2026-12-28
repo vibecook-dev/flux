@@ -442,6 +442,10 @@ pub struct Attachment {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProbeResult {
     pub container: Container,
+    /// Optional movie creation time in Unix seconds. Newly indexed home
+    /// videos can use this without forcing a reprobe of existing libraries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creation_time_s: Option<i64>,
     pub duration_ms: Option<u64>,
     /// Overall bits per second (file size / duration when not stated).
     pub bitrate: Option<u64>,

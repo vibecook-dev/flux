@@ -84,6 +84,12 @@ private extension View {
     @MainActor
     func fluxDestinations() -> some View {
         navigationDestination(for: ItemRoute.self) { ItemScreen(id: $0.id) }
-            .navigationDestination(for: LibraryRoute.self) { LibraryPage(route: $0) }
+            .navigationDestination(for: LibraryRoute.self) { route in
+                if route.library.hasTimeline {
+                    PhotoLibraryPage(library: route.library)
+                } else {
+                    LibraryPage(route: route)
+                }
+            }
     }
 }

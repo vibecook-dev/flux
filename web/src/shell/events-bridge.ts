@@ -13,6 +13,7 @@ import { refreshCollections, refreshLibrary } from '../api/library-list';
 import { invalidateChanges, invalidateItem, keys, recallSummary } from '../api/queries';
 import { invalidateQuery, peekQuery, setQueryData } from '../api/query';
 import type { Id, Library, TailnetInfo } from '../api/types';
+import { hasTimeline } from '../api/types';
 import { applyScanProgress } from '../routes/admin-state';
 import { currentRing, postActivity, setRing } from './live';
 import { spacePath } from './space';
@@ -38,11 +39,15 @@ export function useEventsBridge(): void {
       timers.delete(libraryId);
       const ids = added.get(libraryId) ?? [];
       added.delete(libraryId);
+      const lib = libsNow()?.find((l) => l.id === libraryId);
+      if (hasTimeline(lib?.kind)) return;
       refreshLibrary(libraryId);
       refreshFolders(libraryId);
+      // The Videos folder header and library picker read the shared count.
+      // The admin page's refresh is cancelled when we open a new library.
+      invalidateQuery(keys.libraries);
       invalidateQuery(keys.home);
       if (ids.length === 0) return;
-      const lib = libsNow()?.find((l) => l.id === libraryId);
       const [one, many] = nounFor(lib);
       // Posters arrive once the refreshed list has the summaries; try now and post either way.
       setTimeout(() => {
@@ -70,15 +75,24 @@ export function useEventsBridge(): void {
     const unsub = subscribeEvents((e) => {
       switch (e.type) {
         case 'scan_progress': {
+          const before = libsNow()?.find(l => l.id === e.library_id);
+          const isPhotos = before && hasTimeline(before.kind);
           const { libs, name } = applyScanProgress(libsNow(), e.library_id, e.status);
           if (libsNow()) setQueryData(keys.libraries, libs);
           const s = e.status;
+          // Photos publish aggregate progress. Only clips also have item
+          // events. Refresh counts once the writer has committed.
+          if (isPhotos && (s.state !== 'scanning' || (before.scan.files_total === null && s.files_total !== null))) {
+            invalidateQuery(keys.libraries);
+          }
           if (s.state === 'scanning') {
             const total = s.files_total ?? s.files_seen;
+            const done = isPhotos ? s.files_seen : s.files_probed;
             setRing({
               kind: 'scanning',
-              progress: s.files_total ? Math.min(1, s.files_probed / Math.max(1, s.files_total)) : null,
-              label: total ? `${formatCount(s.files_probed)} / ${formatCount(total)}` : 'Scanning',
+              progress: s.files_total ? Math.min(1, done / s.files_total) : null,
+              label: isPhotos && s.files_total === null ? `${formatCount(Math.max(s.items_added, done))} found`
+                : total ? `${formatCount(done)} / ${formatCount(total)}` : 'Scanning',
               aria: `Scanning ${name ?? 'a library'}: open Libraries & scanning`,
               run: () => navigate('/admin'),
             });
@@ -93,6 +107,10 @@ export function useEventsBridge(): void {
         case 'items_changed': {
           // An agent's edit (or a match) renamed or filled in these: open pages refetch.
           for (const id of e.updated) invalidateItem(id);
+          // The timeline handles new clips and artwork in its own window.
+          // Don't collect their IDs, reload title lists or offer a sort
+          // by "added" that the camera roll doesn't have.
+          if (hasTimeline(libsNow()?.find((l) => l.id === e.library_id)?.kind)) break;
           if (e.added.length) added.set(e.library_id, [...(added.get(e.library_id) ?? []), ...e.added]);
           if (!timers.has(e.library_id)) timers.set(e.library_id, setTimeout(() => flushAdded(e.library_id), 1500));
           break;
@@ -101,6 +119,14 @@ export function useEventsBridge(): void {
           invalidateQuery(keys.libraries);
           const lib = libsNow()?.find((l) => l.id === e.library_id);
           const where = e.root.split(/[\\/]/).filter(Boolean).pop() ?? e.root;
+          if (lib && hasTimeline(lib.kind)) {
+            postActivity({
+              id: `root:${e.root}`, icon: e.available ? 'check' : 'archive',
+              title: e.available ? `${where} is back` : `${where} isn’t answering`,
+              detail: e.available ? `You can open ${lib.name} again.` : 'Cached images remain available until the folder comes back.',
+            });
+            break;
+          }
           postActivity(
             e.available
               ? { id: `root:${e.root}`, icon: 'check', title: `${where} is back`, detail: `${lib?.name ?? 'Its titles'} can play again.` }

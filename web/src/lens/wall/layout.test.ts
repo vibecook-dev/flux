@@ -4,6 +4,20 @@ import { layoutWall, rowAt } from './layout';
 const base = { inner: 1000, padL: 20, w: 180, gap: 16, cap: 0, head: 64, top: 80, bottom: 100 };
 
 describe('layoutWall', () => {
+  it('positions a bounded window consistently across a million mixed items', () => {
+    const layout = (offset: number) => layoutWall({ ...base, offset, count: 192, total: 1_000_000, sectionAt: () => 'A' });
+    const a = layout(990_003);
+    const b = layout(990_100);
+    expect(a.rows.length).toBeLessThanOrEqual(Math.ceil(192 / a.cols) + 1);
+    expect(a.rows.every((r) => r.kind === 'items')).toBe(true);
+    expect(a.tileH).toEqual(a.tileW);
+    expect(a.px).toHaveLength(192);
+    expect(a.px[97]).toBe(b.px[0]);
+    expect(a.py[97]).toBe(b.py[0]);
+    expect(a.height).toBe(b.height);
+    expect(a.height).toBe(layout(0).height);
+  });
+
   it('fits columns to the width and sizes 2:3 tiles', () => {
     const l = layoutWall({ ...base, count: 0, total: 0, sectionAt: () => '' });
     expect(l.cols).toBe(5);

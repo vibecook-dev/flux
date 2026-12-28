@@ -31,6 +31,7 @@ The research behind every decision here is in `research/01..09`. This document i
 crates/
   flux-core     shared plain-data types (media facts, name guesses, plans, API DTOs)
   flux-probe    sans-IO header probe: MKV/WebM, MP4/MOV, MPEG-TS/M2TS, AVI; HDR SEI; ffprobe oracle
+  flux-photo    still image header reader, EXIF and orientation, JPEG thumbnails and previews
   flux-names    filename/folder parser: canonical fast path → hunch (guessit port) → post-rules
   flux-catalog  SQLite (rusqlite, WAL): schema, single batched writer, read queries
   flux-scan     orchestrator: Mille walk → diff vs catalog → fingerprint → probe → parse → write
@@ -48,8 +49,8 @@ tools/          corpus generators and benchmark harnesses (Jellyfin baselines)
 
 Dependencies point strictly downward, with no cycles:
 
-- `server → {scan, hls, meta, net, catalog}`
-- `scan → {catalog, probe, names}`: the orchestrator needs the catalog's snapshot and writer functions, not just its types (docs/prototype/integration.md §5.1).
+- `server → {scan, hls, meta, net, catalog, photo}`
+- `scan → {catalog, probe, names, photo}`. The scanner uses the catalog's snapshot and writer functions (docs/prototype/integration.md §5.1).
 - `hls → probe` (allowed, to reuse `flux_probe::ffprobe`)
 - every crate → `core`. `catalog`, `meta` and `net` depend on `core` only.
 - `cli` depends on `core` only: it talks to a running server over HTTP.
@@ -131,6 +132,20 @@ Dependencies point strictly downward, with no cycles:
 - Unreachable is never deleted, below the root too: a dangling link or an unmounted sub-volume is *unread*.
 - Failed probes are retried with backoff; a request that joins a running scan gets one follow-up pass.
 
+### Photo libraries
+
+- A `photos` library shares roots, scheduling, scan progress, watcher and writer with video. It skips symlinks. It bypasses video fingerprints, guesses, grouping, matching, sidecars, play state and artwork jobs.
+- A `photos_videos` library lists each directory once. The walk forwards clips and sidecars to the home-video pipeline. The catalog writer projects one representative per home-video item into the same timeline after grouping. A foreign key links to the playable item. The three image endpoints accept still entries only.
+- An explicit owner or admin request can switch a home-video or photo library to `photos_videos`. In one catalog transaction it changes kind and backfills the new indexes or video projections, then requests discovery. A failed transaction leaves the original kind and contents intact. Startup never infers a change to an existing library.
+- During large full scans the walk writes pending rows from directory entries first. After walking all roots the scanner uses lower-priority device admission to probe headers in bounded batches. The pending index survives cancellation. Small updates go straight to header reads. Unchanged entries are compared in batches. A sparse set of seen IDs supports reconciliation without retaining every path.
+- Catalog schema 11 adds a photo row per location, an index by library and capture time, direct folder membership in filename order, and transactional month and folder counts. Invalid headers are remembered but excluded from browsing. A pending row retains its ID during enrichment. Replacement retires the ID. Photo IDs never address video items.
+- Shared timelines have additional partial indexes for the media filter. Transactional counts track total and video entries, including for each folder and month. Each filtered folder uses a cover from the same filter. The same query without a filter uses the ordinary timeline index.
+- The mixed library's web Folders, Wall and Gallery read sorted windows from `/libraries/{id}/media`. The catalog merges ordered photo and clip ID streams, scans from the closer end, then reads metadata and playback state only for the returned rows. Folder navigation comes from catalog summaries. A browser keeps up to five 192-item pages and can jump directly to a distant range. If live updates overlap two pages, it reads the visible range in one snapshot.
+- The first Colour request derives video keys from existing BlurHash colours and queues unsampled stills for a single server-wide worker. It takes turns across libraries in batches of 32, shares decode and read limits with the image cache, and waits for active playback and image requests. A reduced JPEG decode and a sample grid of at most 32 × 32 pixels provide a linear-light mean. Stored keys reproduce the Wall's hue and grey ordering. Replacing a picture or changing clip artwork invalidates its key.
+- Timeline requests seek within timestamp ties by row ID, then seek across timestamps. Each response can be followed in either direction. Jumping to a month changes the initial boundary only. Folder queries page over summaries and fetch one indexed cover per directory. The web grid recycles a window of at most five pages and the native app retains three.
+- `flux-photo` reads bounded metadata from a seekable stream, then decodes on demand for two display sizes. The server checks path containment and file identity, limits concurrent reads and decodes, and coalesces duplicate work. Large decodes can reserve the whole decode pool. The private LRU and separate SQLite cache hold only generated JPEGs. A cache hit needs no original I/O.
+- See the [photo API and operational limits](PHOTOS.md) and [design measurements](../research/10-photo-libraries.md).
+
 ### Web library updates
 
 - The shell handles live events for all open views. An item update marks its detail and facts queries stale by exact ID. The shell batches list and folder refreshes per library over 1.5 seconds.
@@ -145,7 +160,7 @@ Dependencies point strictly downward, with no cycles:
 
 ### flux-server
 
-- Clients browse from the catalog only, never from the filesystem. The one exception is setting up (`browse`, Owner and Admin only): it lists a folder's subfolders and counts the videos below them by name, opening no files, within a time budget.
+- Clients browse from the catalog. During setup, the folder browser (Owner and Admin only) lists subfolders and estimates video and photo counts by name within a time budget.
 - Roles come from where a call comes from: the local listener's callers are the Owner (`--localhost-role`), and the tailnet names everyone else (WhoIs). A caller with neither, on the LAN or through Docker's network, is anonymous, unless it sends an owner device's key (`devices`, `X-Flux-Device`): a one-time owner link (in the log while there are no libraries, `flux-server owner-link`, or the Libraries screen) made that browser an owner, or an admin when an admin made the link. The page keeps the key in its own storage, which belongs to flux's address and port (a cookie would reach every server on the same host). The data dir keeps only SHA-256 hashes of the keys; a local or tailnet identity always wins over a key. `flux-server owner-link` proves itself with a key in the data dir (`owner.key`, new at each start, readable by flux's account only).
 - Every `/api/v1/admin/` request, reads included, needs `X-Flux-Request: 1` (`guard`): some act on the machine (the folder browser reads the folder it is given), which a page on another site mustn't get the Owner's browser to do.
 - Scan progress is pushed over SSE.

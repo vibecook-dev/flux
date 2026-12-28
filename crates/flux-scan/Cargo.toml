@@ -15,6 +15,7 @@ workspace = true
 flux-core.workspace = true
 flux-catalog.workspace = true
 flux-probe.workspace = true
+flux-photo.workspace = true
 flux-names.workspace = true
 mille-core.workspace = true
 serde.workspace = true

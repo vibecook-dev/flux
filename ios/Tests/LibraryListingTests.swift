@@ -2,6 +2,32 @@ import XCTest
 @testable import FluxCore
 
 final class LibraryListingTests: XCTestCase {
+    func testBidirectionalPhotoWindowIsBounded() {
+        func page(_ id: Int64) -> PhotoPage {
+            let photo = Photo(video: nil, id: id, name: "photo", taken: 20240229235959, fromExif: true, metadataPending: false, width: 80, height: 48,
+                              bytes: 800, format: "jpeg", available: true, version: "1")
+            return PhotoPage(photos: [photo], older: "o\(id)", newer: id > 1 ? "n\(id)" : nil)
+        }
+        var window = PhotoWindow()
+        window.load(page(1))
+        for i in 2...50 { window.load(page(Int64(i)), extending: .older) }
+        XCTAssertEqual(window.photos.map(\.id), [48, 49, 50])
+        XCTAssertEqual(window.adjacent(to: 49, .older)?.id, 50)
+        XCTAssertEqual(window.adjacent(to: 49, .newer)?.id, 48)
+        XCTAssertEqual(window.cursor(.newer), "n48")
+        window.load(page(47), extending: .newer)
+        XCTAssertEqual(window.photos.map(\.id), [47, 48, 49])
+        window.load(PhotoPage(photos: [], older: nil, newer: nil), extending: .older)
+        XCTAssertNil(window.older)
+        XCTAssertEqual(window.photos.count, 3)
+        window.load(page(1))
+        XCTAssertNil(window.newer)
+        XCTAssertEqual(window.photos.count, 1)
+        let overlap = PhotoPage(photos: page(1).photos + page(2).photos, older: nil, newer: "back")
+        window.load(overlap, extending: .older)
+        XCTAssertEqual(window.photos.map(\.id), [1, 2])
+    }
+
     func testSeveralChangesCanBeConsumedIndependentlyByEachTab() throws {
         let first = try sampleItem(1)
         let second = try sampleItem(2)

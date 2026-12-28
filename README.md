@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Home media, rewritten.</b><br>
-  A fast, private media server for the films and shows you own.<br>
+  A fast, private media server for your films, shows, home videos and photos.<br>
   Written in Rust, reachable anywhere with a free Tailscale account, and built for the AI agent you already use.
 </p>
 
@@ -22,7 +22,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-flux is a media server for the films and shows you own. It scans a whole library in seconds, plays the moment you press play, reaches all your devices through your own Tailscale network, and works hand in hand with the AI agent you already use. Every playback plan and every metadata match comes with the reasons behind it. It is open source under the MIT licence, for macOS, Windows, Linux and Docker.
+flux is a media server for your films, shows, home videos and [photos](docs/PHOTOS.md). It makes libraries browsable as it scans them, plays the moment you press play, reaches all your devices through your own Tailscale network, and works hand in hand with the AI agent you already use. Every playback plan and every metadata match comes with the reasons behind it. It is open source under the MIT licence, for macOS, Windows, Linux and Docker.
 
 > **Status: alpha.** Releases are pre-releases (`0.1.0-alpha.N`) with packages for macOS, Linux and Windows and a Docker image ([Download](#download)); expect changes between them. flux was developed and benchmarked on macOS (Apple Silicon), and CI also builds and tests it on Linux (x86_64 and arm64) and Windows. It depends on changes to two libraries that are not all released yet (see [Prototype gaps](#prototype-gaps)). Read [Feature status](#feature-status) before you point it at a library you care about.
 
@@ -120,13 +120,14 @@ flux only ever runs `ffmpeg` and `ffprobe` as separate processes and never links
 
 ### Works today
 
+- **[Photos and home videos](docs/PHOTOS.md).** Choose **Photos & Videos** for a combined library with **All**, **Photos** and **Videos** filters, or **Photos** for pictures alone. Existing Videos libraries can opt in with **Include photos**. On the web, switch between Folders, Wall, Gallery and Timeline. Sort by colour, name, date or length. Jump to a month, search folder names, zoom and swipe through previews on the web and iOS. Large imports become browsable before camera dates finish indexing. The server generates thumbnails on demand and keeps a bounded cache. **All viewers, including anonymous LAN users, can download originals with their embedded metadata.**
 - **Scanning.** A Mille directory walk (`getattrlistbulk`) and in-process header probes for MKV/WebM, MP4/MOV, MPEG-TS/M2TS and AVI, with ffprobe only as a fallback. Then a filename and folder parser, and a SQLite catalog. Items are browsable as soon as they are probed. A rescan that finds no changes opens no files and writes nothing. A filesystem watcher picks up changes. A drive or NAS that is offline makes its items *unavailable*, never deleted. A rename keeps watch state and resume points.
 - **Playback.** Direct play with HTTP Range. Otherwise HLS (fMP4/CMAF), remuxed in process from MKV, MP4 and MPEG-TS/M2TS. ffmpeg transcodes audio per segment (TrueHD, DTS and others) and transcodes video when the client can't decode it (H.264 out through the first encoder that works: VideoToolbox, NVENC, Quick Sync, VAAPI or libx264, with HDR → SDR tone mapping; see [docs/ENCODERS.md](docs/ENCODERS.md)). Text subtitles (SRT, ASS, MP4 text tracks and subtitle files beside the video) play as WebVTT, and picture subtitles (PGS, VobSub) are burned into a transcode. Audio switching happens inside the session. Resume and watched state are kept.
 - **Web client** (React 19, hls.js). The library fills the window, seen through a lens ([Lenses](#lenses-one-library-every-way-to-see-it)); the controls float over it as glass: the island at the top is the search, the space switcher and the place live events appear (scans, new titles, a drive going offline), and the lens bar at the bottom switches lenses. Item pages open over the library, and the player has a stats overlay. It installs as an app on secure pages (this computer, or HTTPS on the tailnet), opens when flux can't be reached, and says so when flux was updated under an open page ([INSTALL.md § The app on your devices](docs/INSTALL.md#the-app-on-your-devices)). The final product walk in Chrome passed 36/36 steps on the previous layout ([e2e.md](docs/prototype/e2e.md)).
 - **[iPhone and iPad](ios/README.md)** (iOS 17+, SwiftUI and AVKit). Build the native client in Xcode to browse an existing flux library, search across libraries, play direct and HLS streams, choose tracks and resume watching.
 - **Artwork and metadata.** Background jobs cut frame posters and backdrops from the files (no AI); they pause during playback and scans. Offline matching against TMDB's daily ID exports needs no key. It suggests candidates for review but auto-accepts none, because the exports carry no year or runtime. The TMDB API client takes your own key (`TMDB_READ_TOKEN` or `TMDB_API_KEY`).
 - **Agents.** One contract (`flux.agent/1`, JSON Schemas in [`schemas/agent/v1`](schemas/agent/v1)) served over HTTP, MCP and the `flux` command line; every edit is a changeset with its sources, reviewed and undone in the app. flux reads `.flux.json` and Kodi `.nfo` files beside the videos. See [Agent-native](#agent-native-your-agent-knows-more-than-any-database) and [docs/AGENT-NATIVE.md](docs/AGENT-NATIVE.md).
-- **Setting up.** On first run the web client walks the Owner through it: folders on the server (with a count of the videos in each and whether they look like films or shows), ffmpeg, and opening flux on other devices. A one-time owner link in the log, or from `flux-server owner-link`, makes a browser on another machine or a Docker host an owner ([docs/INSTALL.md § Setting flux up](docs/INSTALL.md#setting-flux-up)).
+- **Setting up.** On first run the web client walks the Owner through it: folders on the server (with estimated photo and video counts and a suggested library kind), ffmpeg, and opening flux on other devices. A one-time owner link in the log, or from `flux-server owner-link`, makes a browser on another machine or a Docker host an owner ([docs/INSTALL.md § Setting flux up](docs/INSTALL.md#setting-flux-up)).
 - **Updates.** flux checks GitHub for a new version once a day (switchable) and tells the Owner. A release package updates in place from the Libraries screen or with `flux-server update`: the download is checked against `SHA256SUMS` and the new binary tried before anything changes, the replaced version is kept for `flux-server update --rollback`, and the catalog is copied before a newer version migrates it. Docker and source installs are told what to run ([docs/INSTALL.md § Updating](docs/INSTALL.md#updating)).
 - **Hardening.** A Host allowlist against DNS rebinding (421), a CSRF header on unsafe API calls (403), caps on connections and event streams, write timeouts and bounded caches. An adversarial review found 37 defects. All are fixed, each with a regression test. A re-verification then tried variants against every fix and hardened five of them further ([review.md](docs/prototype/review.md), [reverify.md](docs/prototype/reverify.md)).
 
@@ -179,7 +180,7 @@ Open <http://127.0.0.1:8096> and follow *Set up flux*. Libraries named on the co
 
 | Flag | Variable | Default and meaning |
 |---|---|---|
-| `--library NAME:KIND:PATH` | `FLUX_LIBRARIES` (`;`-separated) | A library to create on first run (repeatable). KIND is `movies`, `shows`, `mixed` or `videos` (home videos and clips: one item per file, titled after the file, browsed by folder, never matched; `home` and `other` are accepted too). A folder can be in only one library: if a new library's folder is another library's, or inside or around it, flux-server stops at startup and says why. |
+| `--library NAME:KIND:PATH` | `FLUX_LIBRARIES` (`;`-separated) | A library to create on first run (repeatable). KIND is `movies`, `shows`, `mixed` (films and shows), `photos_videos` (one camera roll), `photos` (still images) or `videos` (unmatched home videos and clips, browsed by folder). `home` and `other` are aliases of `videos`. A folder can belong to only one library. Overlapping roots are rejected at startup. |
 | `--data-dir DIR` | `FLUX_DATA_DIR` | `~/Library/Application Support/flux` on macOS, `%LOCALAPPDATA%\flux` on Windows, `$XDG_DATA_HOME/flux` or `~/.local/share/flux` elsewhere |
 | `--port PORT` / `--bind IP` | `FLUX_PORT` / `FLUX_BIND` | 8096 / 127.0.0.1. Callers on this listener are the Owner. |
 | `--lan ADDR:PORT` | `FLUX_LAN` | Off. Also listen on the LAN, e.g. `0.0.0.0:8097`. LAN callers are anonymous. |
@@ -241,7 +242,8 @@ The principles are to skip work rather than speed it up, to make every playback 
 | `flux-probe` | Sans-IO header probe for MKV/WebM, MP4/MOV, MPEG-TS/M2TS and AVI; ffprobe as oracle and fallback |
 | `flux-names` | Filename and folder parser: canonical fast path → hunch (guessit port) → post-rules |
 | `flux-catalog` | SQLite catalog (WAL): schema, one batched writer, read queries |
-| `flux-scan` | Scan orchestrator: Mille walk → diff → probe → parse → write; watcher; background fingerprints |
+| `flux-scan` | Scan orchestrator for video and photos, filesystem watcher and background work |
+| `flux-photo` | Still image headers, capture dates, orientation, thumbnails and previews |
 | `flux-hls` | Playback planner and index, stateless fMP4/CMAF segmenter, HLS playlists, ffmpeg transcodes |
 | `flux-meta` | TMDB client, offline export index, matcher, AI hypothesis trait, frame posters and opt-in AI posters |
 | `flux-net` | Local, LAN and tailnet listeners (Truffle or system Tailscale), WhoIs identity, admission limits |
@@ -250,7 +252,7 @@ The principles are to skip work rather than speed it up, to make every playback 
 | `web/` | React 19 + TypeScript + Vite client (hls.js) |
 | `tools/` | Corpus generators and benchmark harnesses |
 
-Dependencies point downward only: `server → {scan, hls, meta, net, catalog}`, `scan → {catalog, probe, names}`, `hls → probe`, and every crate → `core`. `flux-cli` talks to a running server over HTTP and depends on `core` only.
+Dependencies point downward only. `server → {scan, hls, meta, net, catalog, photo}`, `scan → {catalog, probe, names, photo}`, `hls → probe`, and every crate → `core`. `flux-cli` talks to a running server over HTTP and depends on `core` only.
 
 ## Tests and benchmarks
 
@@ -283,6 +285,7 @@ These are still open. They come from [research/00-synthesis.md](research/00-synt
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the contract the crates are built against.
 - [docs/AGENT-NATIVE.md](docs/AGENT-NATIVE.md): flux for agents: the operations, MCP, the `flux` command line, skills, changesets and what agents are never shown.
 - [docs/LENSES.md](docs/LENSES.md): the web client's lenses and the lens kit.
+- [Photo libraries](docs/PHOTOS.md) covers setup, privacy, supported formats and the API. [Photo library research](research/10-photo-libraries.md) compares designs and explains the benchmarks.
 - [docs/prototype/](docs/prototype/): one report per component, plus [benchmarks.md](docs/prototype/benchmarks.md), [e2e.md](docs/prototype/e2e.md), [review.md](docs/prototype/review.md), [fixes.md](docs/prototype/fixes.md), [reverify.md](docs/prototype/reverify.md) and [audit.md](docs/prototype/audit.md) (every published number traced to its result file).
 - [docs/DECISIONS.md](docs/DECISIONS.md): settled project decisions and why.
 - [research/](research/): the research behind the design, starting with [00-synthesis.md](research/00-synthesis.md).

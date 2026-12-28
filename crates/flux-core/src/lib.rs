@@ -29,3 +29,28 @@ pub mod tool;
 pub use media::*;
 pub use names::*;
 pub use plan::*;
+
+/// Candidate suffixes only. The photo probe verifies the container.
+pub const PHOTO_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "jpe", "jfif", "png", "webp", "gif", "bmp", "tif", "tiff", "heic", "heif",
+];
+
+pub fn is_photo_file(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| PHOTO_EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+}
+
+/// Facts from a still image header. Only `taken` and the orientation are
+/// kept from EXIF. The original file stays where the user put it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhotoInfo {
+    /// A directory listing only, before the header has been validated.
+    pub pending: bool,
+    pub format: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub orientation: u8,
+    /// Camera-local YYYYMMDDhhmmss, falling back to the file's UTC mtime.
+    pub taken: i64,
+    pub from_exif: bool,
+}

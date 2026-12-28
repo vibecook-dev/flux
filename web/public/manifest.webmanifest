@@ -2,7 +2,7 @@
   "id": "./",
   "name": "flux",
   "short_name": "flux",
-  "description": "Your movie and TV library, private and instant.",
+  "description": "Your private library of films, shows, home videos and photos.",
   "lang": "en",
   "dir": "ltr",
   "start_url": "./",

@@ -34,7 +34,7 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// Ordered migrations; index `i` upgrades `user_version` `i` → `i + 1`.
 /// Never edit a released migration: append a new one.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
 
 const V1: &str = r#"
 CREATE TABLE library(
@@ -706,6 +706,153 @@ CREATE INDEX item_top_duration ON item(library_id, COALESCE(duration_ms, 9223372
 CREATE INDEX item_top_duration_desc ON item(library_id, COALESCE(duration_ms, -1) DESC, sort_title, id) WHERE parent_id IS NULL;
 "#;
 
+/// v11. One narrow timeline row per photo and, in a combined library,
+/// a reference to each home video. As in v7, widening the kind check
+/// requires a table rebuild.
+/// Replacements are a delete + insert, so an id always names one revision.
+const V11: &str = r#"
+CREATE TABLE library_v11(
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('movies','shows','mixed','videos','photos','photos_videos')),
+    created_at INTEGER NOT NULL
+);
+INSERT INTO library_v11 SELECT id, name, kind, created_at FROM library;
+DROP TABLE library;
+ALTER TABLE library_v11 RENAME TO library;
+
+-- One row per directory with direct photos. Browse these as albums without
+-- enumerating the filesystem or grouping the whole timeline at read time.
+CREATE TABLE photo_folder(
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    library_id INTEGER NOT NULL REFERENCES library(id) ON DELETE CASCADE,
+    root_id    INTEGER NOT NULL REFERENCES root(id) ON DELETE CASCADE,
+    rel_path   TEXT NOT NULL,
+    sort_key   BLOB NOT NULL,
+    search_key TEXT NOT NULL,
+    n          INTEGER NOT NULL DEFAULT 0,
+    videos     INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(root_id, rel_path)
+);
+CREATE INDEX photo_folders ON photo_folder(library_id, sort_key);
+-- Skip non-matching directories even when the active media type is rare.
+CREATE INDEX photo_video_folders ON photo_folder(library_id, sort_key) WHERE videos>0;
+CREATE INDEX photo_still_folders ON photo_folder(library_id, sort_key) WHERE (n-videos)>0;
+CREATE INDEX photo_empty ON photo_folder(library_id) WHERE n=0;
+CREATE TABLE photo(
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    library_id INTEGER NOT NULL REFERENCES library(id) ON DELETE CASCADE,
+    root_id    INTEGER NOT NULL REFERENCES root(id) ON DELETE CASCADE,
+    rel_path   TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    mtime_ns   INTEGER NOT NULL,
+    dev        INTEGER NOT NULL,
+    ino        INTEGER NOT NULL,
+    pending    INTEGER NOT NULL DEFAULT 0,
+    folder_id  INTEGER REFERENCES photo_folder(id) ON DELETE CASCADE,
+    name_key   BLOB,
+    -- A NULL date remembers a rejected header for unchanged rescans.
+    taken      INTEGER,
+    embedded_time INTEGER,
+    format     TEXT,
+    width      INTEGER,
+    height     INTEGER,
+    orientation INTEGER,
+    -- The extra filter indexes cost nothing per photo in still-only
+    -- libraries. In a combined library 0 = photo, 1 = video.
+    media       INTEGER CHECK(media IN (0,1)),
+    video_item_id INTEGER REFERENCES item(id) ON DELETE CASCADE,
+    duration_ms INTEGER,
+    CHECK ((media IS 1) = (video_item_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX photo_path ON photo(root_id, rel_path) WHERE video_item_id IS NULL;
+CREATE UNIQUE INDEX photo_video ON photo(video_item_id) WHERE video_item_id IS NOT NULL;
+-- id is the implicit rowid suffix.
+CREATE INDEX photo_timeline ON photo(library_id, taken);
+CREATE INDEX photo_pending ON photo(root_id) WHERE pending=1;
+CREATE INDEX photo_by_folder ON photo(folder_id, name_key);
+CREATE INDEX photo_timeline_media ON photo(library_id, media, taken) WHERE media IS NOT NULL;
+CREATE INDEX photo_folder_media ON photo(folder_id, media, name_key) WHERE media IS NOT NULL;
+
+-- Materialized counts keep GET /libraries and date jumps independent of
+-- the number of rows in a month, even during import.
+CREATE TABLE photo_month(
+    library_id INTEGER NOT NULL REFERENCES library(id) ON DELETE CASCADE,
+    month      INTEGER NOT NULL,
+    n          INTEGER NOT NULL,
+    videos     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(library_id, month)
+) WITHOUT ROWID;
+CREATE TRIGGER photo_insert AFTER INSERT ON photo WHEN NEW.taken IS NOT NULL BEGIN
+    UPDATE photo_folder SET n=n+1, videos=videos+(NEW.media IS 1) WHERE id=NEW.folder_id;
+    INSERT INTO photo_month VALUES(NEW.library_id, NEW.taken / 100000000, 1, NEW.media IS 1)
+    ON CONFLICT(library_id, month) DO UPDATE SET n=n+1, videos=videos+excluded.videos;
+END;
+CREATE TRIGGER photo_date AFTER UPDATE OF taken ON photo
+    WHEN OLD.taken/100000000 != NEW.taken/100000000 BEGIN
+    UPDATE photo_month SET n=n-1, videos=videos-(OLD.media IS 1)
+        WHERE library_id=OLD.library_id AND month=OLD.taken/100000000;
+    DELETE FROM photo_month WHERE library_id=OLD.library_id AND month=OLD.taken/100000000 AND n=0;
+    INSERT INTO photo_month VALUES(NEW.library_id, NEW.taken / 100000000, 1, NEW.media IS 1)
+      ON CONFLICT(library_id, month) DO UPDATE SET n=n+1, videos=videos+excluded.videos;
+END;
+CREATE TRIGGER photo_delete AFTER DELETE ON photo WHEN OLD.taken IS NOT NULL BEGIN
+    UPDATE photo_folder SET n=n-1, videos=videos-(OLD.media IS 1) WHERE id=OLD.folder_id;
+    UPDATE photo_month SET n=n-1, videos=videos-(OLD.media IS 1)
+        WHERE library_id=OLD.library_id AND month=OLD.taken / 100000000;
+    DELETE FROM photo_month
+        WHERE library_id=OLD.library_id AND month=OLD.taken / 100000000 AND n=0;
+END;
+CREATE TRIGGER photo_move AFTER UPDATE OF folder_id ON photo WHEN OLD.folder_id<>NEW.folder_id BEGIN
+    UPDATE photo_folder SET n=n-1, videos=videos-(OLD.media IS 1) WHERE id=OLD.folder_id;
+    UPDATE photo_folder SET n=n+1, videos=videos+(NEW.media IS 1) WHERE id=NEW.folder_id;
+END;
+"#;
+
+/// v12. Browse a combined library in the normal shell. Keep the indexes
+/// partial so a Photos library still pays only for its timeline. A query
+/// for both types merges two ordered index walks.
+const V12: &str = r#"
+ALTER TABLE photo ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE photo ADD COLUMN search_key TEXT;
+ALTER TABLE photo ADD COLUMN colour INTEGER;
+-- Keep Colour's progress cheap even with a million unsampled images.
+-- No extra counter writes during a regular scan.
+ALTER TABLE library ADD COLUMN colours_done INTEGER NOT NULL DEFAULT 0;
+CREATE TRIGGER media_sampled AFTER UPDATE OF colour ON photo
+    WHEN NEW.media=0 AND OLD.colour IS NULL AND NEW.colour IS NOT NULL BEGIN
+    UPDATE library SET colours_done=colours_done+1 WHERE id=NEW.library_id;
+END;
+CREATE TRIGGER media_sample_removed AFTER DELETE ON photo
+    WHEN OLD.media=0 AND OLD.colour IS NOT NULL BEGIN
+    UPDATE library SET colours_done=colours_done-1 WHERE id=OLD.library_id;
+END;
+-- v11 knew when a video was added. For old pictures the most recent
+-- scan is the best available import date. Preserve discovery order by id.
+UPDATE photo SET added_at = COALESCE(
+    (SELECT added_at FROM item WHERE id=photo.video_item_id),
+    (SELECT COALESCE(last_scan_finished_at,created_at) FROM root WHERE id=photo.root_id),0
+) WHERE taken IS NOT NULL;
+CREATE INDEX media_title ON photo(library_id,media,name_key) WHERE media IS NOT NULL AND taken IS NOT NULL;
+CREATE INDEX media_added ON photo(library_id,media,added_at) WHERE media IS NOT NULL AND taken IS NOT NULL;
+CREATE INDEX media_colour ON photo(library_id,media,colour) WHERE media IS NOT NULL AND taken IS NOT NULL;
+CREATE INDEX media_folder_taken ON photo(folder_id,media,taken) WHERE media IS NOT NULL;
+CREATE INDEX media_folder_added ON photo(folder_id,media,added_at) WHERE media IS NOT NULL;
+CREATE INDEX media_folder_colour ON photo(folder_id,media,colour) WHERE media IS NOT NULL;
+CREATE INDEX media_length ON photo(library_id,duration_ms) WHERE media=1 AND duration_ms IS NOT NULL;
+CREATE INDEX media_folder_length ON photo(folder_id,duration_ms) WHERE media=1 AND duration_ms IS NOT NULL;
+-- New artwork must get a new colour, even if the video itself is unchanged.
+CREATE TRIGGER media_art_insert AFTER INSERT ON art BEGIN
+    UPDATE photo SET colour=NULL WHERE video_item_id=NEW.item_id AND colour IS NOT NULL;
+END;
+CREATE TRIGGER media_art_delete AFTER DELETE ON art BEGIN
+    UPDATE photo SET colour=NULL WHERE video_item_id=OLD.item_id AND colour IS NOT NULL;
+END;
+CREATE TRIGGER media_art_change AFTER UPDATE OF item_id,kind,pinned,blurhash ON art BEGIN
+    UPDATE photo SET colour=NULL WHERE video_item_id IN (NEW.item_id,OLD.item_id) AND colour IS NOT NULL;
+END;
+"#;
+
 /// Bring the database up to [`SCHEMA_VERSION`], one transaction per step.
 ///
 /// Foreign keys are off while migrations run (a migration may rebuild a
@@ -808,6 +955,9 @@ fn run_migrations(conn: &mut Connection, found: i64) -> Result<()> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(found as usize) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
+        if i + 1 == 12 {
+            crate::photos::backfill_search(&tx, None)?;
+        }
         // `user_version` cannot be bound as a parameter; the value is ours.
         tx.execute_batch(&format!("PRAGMA user_version = {}", i + 1))?;
         tx.commit()?;
@@ -1070,13 +1220,13 @@ mod tests {
         assert_eq!(idx, 1);
     }
 
-    /// v7 rebuilds `library` to allow the `videos` kind. Roots and items
+    /// v7 and v11 rebuild `library` for home videos and timelines. Roots and items
     /// refer to it with ON DELETE CASCADE (and art to items): the rebuild
     /// must keep them all, and deleting a library must still cascade
-    /// afterwards. Catalogs arrive at v5 (before v6 rebuilt `art`) and at v6.
+    /// afterwards. Exercise both sides of the v6 art rebuild and v10.
     #[test]
     fn the_library_rebuild_keeps_what_refers_to_it() {
-        for from in [5, 6] {
+        for from in [5, 6, 10] {
             library_rebuild_from(from);
         }
     }
@@ -1106,7 +1256,7 @@ mod tests {
         .unwrap();
         assert!(
             c.execute(
-                "INSERT INTO library(name, kind, created_at) VALUES ('V', 'videos', 0)",
+                "INSERT INTO library(name, kind, created_at) VALUES ('P', 'photos', 0)",
                 []
             )
             .is_err(),
@@ -1134,7 +1284,7 @@ mod tests {
             .query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0))
             .unwrap());
         c.execute(
-            "INSERT INTO library(name, kind, created_at) VALUES ('V', 'videos', 0)",
+            "INSERT INTO library(name, kind, created_at) VALUES ('V', 'videos', 0), ('P', 'photos', 0)",
             [],
         )
         .unwrap();
@@ -1225,6 +1375,56 @@ mod tests {
     /// as their detail pages give it: a film's first version on a file that
     /// is still there, a stack's parts added up, a season's and a show's
     /// visible episodes added up.
+    #[test]
+    fn v12_preserves_an_existing_camera_roll_and_backfills_search() {
+        use flux_core::api::{MediaParams, MediaSort};
+        let (_d, mut c) = open_tmp();
+        for sql in MIGRATIONS.iter().take(11) {
+            c.execute_batch(sql).unwrap();
+        }
+        c.execute_batch(
+            "PRAGMA user_version = 11;
+             INSERT INTO library(id,name,kind,created_at) VALUES(1,'Camera','photos_videos',1);
+             INSERT INTO root(id,library_id,path,created_at,last_scan_finished_at) VALUES(1,1,'/pictures',2,9876);
+             INSERT INTO photo_folder(id,library_id,root_id,rel_path,sort_key,search_key)
+                 VALUES(23,1,1,'Trips',x'01','trips');
+             INSERT INTO item(id,library_id,kind,group_key,title,sort_title,state,added_at,content_added_at,updated_at)
+                 VALUES(6,1,'movie','clip','Clip','clip','available',4567,4567,4567);
+             INSERT INTO photo(id,library_id,root_id,rel_path,size,mtime_ns,dev,ino,folder_id,name_key,
+                 taken,embedded_time,format,width,height,orientation,media,video_item_id)
+                 VALUES(42,1,1,'Trips/Café.jpg',50,0,0,0,23,x'01',20241203010203,1,'jpeg',500,500,1,0,NULL),
+                       (58,1,1,'Trips/Clip.mp4',60,0,0,0,23,x'02',20241203010203,0,'mp4',500,400,1,1,6);",
+        ).unwrap();
+        migrate(&mut c).unwrap();
+        let read = |q| crate::photos::media_page(&c, 1, 1, &q).unwrap();
+        let all = read(MediaParams {
+            sort: MediaSort::Added,
+            ..Default::default()
+        });
+        assert_eq!(all.total, 2);
+        assert_eq!((all.items[0].photo.id, all.items[0].added_at), (42, 9876));
+        assert_eq!(
+            (
+                all.items[1].photo.video.as_ref().unwrap().item_id,
+                all.items[1].added_at
+            ),
+            (6, 4567)
+        );
+        let filtered = read(MediaParams {
+            folder: Some("1/Trips".into()),
+            q: "CAFE".into(),
+            sort: MediaSort::Colour,
+            ..Default::default()
+        });
+        assert_eq!(filtered.total, 1);
+        assert_eq!(filtered.items[0].photo.id, 42);
+        assert_eq!(filtered.colour_pending, Some(1));
+        c.execute("UPDATE photo SET colour=123 WHERE id=42", []).unwrap();
+        assert_eq!(crate::photos::pending_colours(&c, 1).unwrap(), 0);
+        c.execute("DELETE FROM photo WHERE id=42", []).unwrap();
+        assert_eq!(crate::photos::pending_colours(&c, 1).unwrap(), 0);
+    }
+
     #[test]
     fn v10_fills_in_running_times() {
         let (_d, mut c) = open_tmp();

@@ -9,6 +9,12 @@
 //! | GET  | `/api/v1/libraries` | → `Vec<`[`Library`]`>` |
 //! | POST | `/api/v1/libraries` | [`CreateLibrary`] → [`Library`] |
 //! | POST | `/api/v1/libraries/{id}/scan` | → [`ScanStatus`] |
+//! | POST | `/api/v1/libraries/{id}/photos-videos` | [`EnableTimeline`] → [`Library`] |
+//! | GET  | `/api/v1/libraries/{id}/photos?media=&month=&folder=&cursor=&limit=` | → [`PhotoPage`] |
+//! | GET  | `/api/v1/libraries/{id}/photos/months?media=` | → `Vec<`[`PhotoMonth`]`>` |
+//! | GET  | `/api/v1/libraries/{id}/photos/folders?media=&q=&cursor=&limit=` | → [`PhotoFolderPage`] |
+//! | GET  | `/api/v1/libraries/{id}/media` | [`MediaParams`] → [`MediaPage`] |
+//! | GET  | `/api/v1/photos/{id}/{size}?v=` | JPEG (`thumb` or `preview`) or attachment (`original`) |
 //! | GET  | `/api/v1/libraries/{id}/items?cursor=&limit=&sort=&filter=` | [`ItemsParams`] → [`Page`]`<`[`ItemSummary`]`>` |
 //! | GET  | `/api/v1/libraries/{id}/folders?folder=&cursor=&limit=&sort=` | [`FolderParams`] → [`FolderPage`] (a videos library by folder: a folder's subfolders and the videos directly in it; 400 for other kinds) |
 //! | GET  | `/api/v1/home` | → [`Home`] (continue watching, recently added, per-library rows) |
@@ -161,6 +167,13 @@ pub struct CreateLibrary {
     pub roots: Vec<String>,
 }
 
+/// Opt an existing Photos or Videos library into the combined timeline.
+/// Include the original kind so a stale request cannot change another kind.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnableTimeline {
+    pub from: LibraryKind,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Library {
     pub id: Id,
@@ -169,6 +182,173 @@ pub struct Library {
     pub roots: Vec<RootStatus>,
     pub item_count: u64,
     pub scan: ScanStatus,
+}
+
+/// An optional filter on a camera roll, its month counts and its folders.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhotoFilter {
+    #[default]
+    All,
+    Photos,
+    Videos,
+}
+
+/// A link to a normal home video. Use the video player and artwork
+/// endpoints, never an image rendition or original download.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineVideo {
+    pub item_id: Id,
+    pub duration_ms: Option<u64>,
+    pub art_url: Option<String>,
+    pub from_container: bool,
+}
+
+/// An entry on the timeline. IDs are independent of video item IDs.
+/// `taken` is YYYYMMDDhhmmss, the camera's local EXIF time for images,
+/// movie header time for supported clips, or file mtime in UTC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Photo {
+    pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<TimelineVideo>,
+    pub name: String,
+    pub taken: i64,
+    pub from_exif: bool,
+    /// Discovered during a large import. While pending, dimensions are
+    /// zero, dates are provisional and downloads check the header on demand.
+    pub metadata_pending: bool,
+    /// Display dimensions, after orientation.
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub format: String,
+    pub available: bool,
+    /// Opaque revision for private image cache keys.
+    pub version: String,
+}
+
+/// `GET /api/v1/libraries/{id}/photos`. Both cursors are exclusive.
+/// Newest first, or natural filename order inside one folder. Direction
+/// changes which side of a cursor is read, never the displayed order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhotoPage {
+    pub photos: Vec<Photo>,
+    pub older: Option<String>,
+    pub newer: Option<String>,
+}
+
+/// `GET /api/v1/libraries/{id}/photos/months`, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhotoMonth {
+    /// YYYYMM, in the same calendar as `Photo::taken`.
+    pub month: i64,
+    pub count: u64,
+}
+
+/// A nonempty directory, with only the matching entries directly inside it.
+/// `path` is relative to the library and is never accepted as an input path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhotoFolder {
+    pub id: Id,
+    pub path: String,
+    pub count: u64,
+    pub cover: Photo,
+}
+
+/// `GET /api/v1/libraries/{id}/photos/folders`. Ordered by relative path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhotoFolderPage {
+    pub folders: Vec<PhotoFolder>,
+    pub previous: Option<String>,
+    pub next: Option<String>,
+}
+
+/// The same sort choices as the library controls. Use the whole capture
+/// date for newest / oldest, even when every file is from the same year.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaSort {
+    #[default]
+    #[serde(rename = "title")]
+    Title,
+    #[serde(rename = "-title")]
+    TitleDesc,
+    #[serde(rename = "-year")]
+    Newest,
+    #[serde(rename = "year")]
+    Oldest,
+    #[serde(rename = "-added")]
+    Added,
+    #[serde(rename = "duration")]
+    Shortest,
+    #[serde(rename = "-duration")]
+    Longest,
+    #[serde(rename = "colour")]
+    Colour,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaShow {
+    #[default]
+    All,
+    Unwatched,
+    Progress,
+    New,
+    #[serde(rename = "4k")]
+    UltraHd,
+    Hdr,
+}
+
+/// An indexed window for the Wall, Gallery and the files in a folder.
+/// A scrollbar can land anywhere without paging through earlier results.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaParams {
+    pub media: PhotoFilter,
+    pub show: MediaShow,
+    pub sort: MediaSort,
+    pub q: String,
+    /// Absent for the whole library. The empty token means its top folder.
+    pub folder: Option<String>,
+    pub offset: u32,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaEntry {
+    #[serde(flatten)]
+    pub photo: Photo,
+    pub added_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blurhash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Progress>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaDirectory {
+    pub at: FolderRef,
+    pub parents: Vec<FolderRef>,
+    pub folders: Vec<FolderEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaPage {
+    pub items: Vec<MediaEntry>,
+    pub offset: u32,
+    /// Matching files, excluding subdirectories and their contents.
+    pub total: u64,
+    /// The first window in folder mode includes the navigation data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<MediaDirectory>,
+    /// Still images waiting for a colour sample in this library.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colour_pending: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub colour_paused: bool,
 }
 
 /// One folder of a library and whether flux can reach it. An unreachable
@@ -870,21 +1050,26 @@ pub struct BrowseResult {
 pub struct BrowseFolder {
     pub name: String,
     pub path: String,
-    /// Video files in it and two levels below, up to 1,000; `None` when
-    /// counting ran out of time.
+    /// Video files here and two levels below. Both counts share a
+    /// 1,000-file sample and are `None` if counting ran out of time.
     pub videos: Option<u32>,
+    /// Still images in the same sample.
+    #[serde(default)]
+    pub photos: Option<u32>,
 }
 
-/// A folder's videos, read by name (no file is opened).
+/// A sample of photos and videos identified by filename alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FolderSummary {
     pub videos: u32,
-    /// There are more than were looked at.
+    #[serde(default)]
+    pub photos: u32,
+    /// The sample reached the time or file limit.
     pub more: bool,
-    /// Of those, the ones that read as films, and as episodes.
+    /// Video names that look like films or episodes.
     pub films: u32,
     pub episodes: u32,
-    /// The library kind that fits, if there are videos.
+    /// The suggested library kind, if any media was found.
     pub kind: Option<LibraryKind>,
     /// The library that already has this folder, or one inside or around it.
     pub taken_by: Option<String>,

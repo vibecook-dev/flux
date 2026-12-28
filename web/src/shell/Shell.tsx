@@ -18,19 +18,23 @@ import { useTheme } from '../app/theme';
 import { guardRefusal } from '../api/client';
 import { watchEventsState } from '../api/events';
 import { holdPaging } from '../api/library-list';
+import { useMediaList, type MediaList } from '../api/media-list';
 import { prefetchItem, useCollections, useLibraries, useServer, useServerLenses } from '../api/queries';
 import { collectionOf, useSpaceList } from '../api/space-list';
-import type { Id, ItemSummary, LibraryKind } from '../api/types';
+import type { Id, ItemSummary, Library, LibraryKind, PhotoFilter } from '../api/types';
+import { hasTimeline } from '../api/types';
+import type { VirtualGridHandle } from '../components/VirtualGrid';
 import { MOCK } from '../config';
 import { LensHost } from '../lens/LensHost';
 import { activeLens, lensFocus, setLensFocus } from '../lens/bridge';
 import { prefs } from '../lens/dom';
 import { spotIn, spotOfElement, takeoff, warm } from '../lens/flight';
-import { allLenses, DEFAULT_PINS, FOLDERS_LENS, lensById, setServerLenses, suits } from '../lens/registry';
+import { allLenses, CAMERA_LENSES, DEFAULT_PINS, FOLDERS_LENS, lensById, setServerLenses, suits } from '../lens/registry';
 import { sectionOf, serverSort, visibleItems } from '../lens/sections';
 import type { Dir, LensDef } from '../lens/types';
 import { preloadPlayer, startPlay } from '../player/start';
 import { detailPosterSrc } from '../routes/item-poster';
+import type * as PhotoRoute from '../routes/Photos';
 import { Corner } from './Corner';
 import { reportShell, setShellPicker } from './embed';
 import { useEventsBridge } from './events-bridge';
@@ -52,10 +56,32 @@ const toldOffline = new Set<string>();
 // Loaded when needed: folders only for videos libraries, the gallery soon after the
 // shell is up (so its cards come in with the library stepping back, not after it).
 const VideoFolders = lazy(() => import('../routes/VideoFolders').then((m) => ({ default: m.VideoFolders })));
+const MediaFolders = lazy(() => import('../routes/MediaFolders').then((m) => ({ default: m.MediaFolders })));
+const MediaViewer = lazy(() => import('../routes/MediaViewer').then((m) => ({ default: m.MediaViewer })));
 const loadLensGallery = () => import('./LensGallery').then((m) => ({ default: m.LensGallery }));
 const LensGallery = lazy(loadLensGallery);
 
 type RouteMatch = NonNullable<ReturnType<typeof matchRoute>>;
+
+// Keep photo code off the video path. Mount it as soon as import resolves.
+// Waiting for a new Suspense boundary to reveal its content delayed the
+// first photo query by another 300 ms, even with the JS cached.
+function PhotoSpace({ lib, media, onCount }: { lib: Library; media: PhotoFilter; onCount: (n: number) => void }) {
+  const [route, setRoute] = useState<typeof PhotoRoute>();
+  const [failure, setFailure] = useState<Error>();
+  useEffect(() => {
+    let active = true;
+    void import('../routes/Photos').then(
+      (loaded) => { if (active) setRoute(loaded); },
+      (err: Error) => { if (active) setFailure(err); },
+    );
+    return () => { active = false; };
+  }, []);
+  if (failure) throw failure;
+  if (!route) return <div aria-busy="true" aria-label="Loading photos" />;
+  const Photos = route.default;
+  return <Photos lib={lib} onCount={onCount} media={lib.kind === 'photos_videos' ? media : 'all'} key={lib.id} />;
+}
 
 /** A page open over the library: its route, and the address it opened at (its key: one per page). */
 interface OverlayEntry {
@@ -69,7 +95,13 @@ interface OverlayEntry {
 /** The lens bar comes back this long after the lens stops scrolling. */
 const BAR_BACK_MS = 480;
 
+// The player replaces the shell. Keep at most one bounded window for Back
+// from a clip reached with the photo viewer's next/previous controls.
+let lastMediaPlay: { key: string; list: MediaList; index: number } | undefined;
+
 export function Shell({ loc }: { loc: Location }) {
+  const [resumeMedia] = useState(() => lastMediaPlay?.key === loc.key ? lastMediaPlay : undefined);
+  useEffect(() => { lastMediaPlay = undefined; }, []);
   const m = matchRoute(loc.pathname);
   const overlay = m && m.route.layer === 'overlay' ? m : null;
   const active: OverlayEntry | null = overlay ? { key: loc.pathname, match: overlay, search: loc.search, visit: loc.key } : null;
@@ -92,6 +124,21 @@ export function Shell({ loc }: { loc: Location }) {
   const lib = typeof space.id === 'number' ? libs.data?.find((l) => l.id === space.id) : undefined;
   // A collection holds films and shows from any library: browsed like All.
   const kind: LibraryKind | 'all' = typeof space.id === 'number' ? (lib?.kind ?? 'movies') : 'all';
+  // A cold library link doesn't have a kind yet. Starting the video
+  // wall here would wake the GPU only to immediately tear it down.
+  const loadingLibrary = typeof space.id === 'number' && !libs.data && libs.status !== 'error';
+  const combined = kind === 'photos_videos';
+  const query = useMemo(() => new URLSearchParams(space.href.split('?')[1] ?? ''), [space.href]);
+  // Month totals are already filtered. Avoid a second count query, and
+  // avoid showing the full camera roll count in a filtered view.
+  const photoKey = lib && hasTimeline(lib.kind) ? `${lib.id}:${space.media}` : '';
+  const [photoTotal, setPhotoTotal] = useState<{ key: string; count: number }>();
+  const onPhotoCount = useCallback((count: number) => {
+    setPhotoTotal((prev) => prev?.key === photoKey && prev.count === count ? prev : { key: photoKey, count });
+  }, [photoKey]);
+  const photoCount = photoTotal?.key === photoKey ? photoTotal.count : null;
+  const photoHome = space.id === 'all' && !!libs.data?.length && libs.data.every((l) => hasTimeline(l.kind));
+  const showLenses = !loadingLibrary && kind !== 'photos' && !photoHome;
   const phone = usePhone();
   const insets = useInsets();
   const { resolved: theme } = useTheme();
@@ -103,10 +150,11 @@ export function Shell({ loc }: { loc: Location }) {
   useEventsBridge();
   useEffect(() => startGlassLight(), []);
   useEffect(() => {
+    if (!showLenses) return;
     // A warm-up: if the code is gone (flux updated), opening the gallery says so.
     const t = setTimeout(() => void loadLensGallery().catch(() => undefined), 2500);
     return () => clearTimeout(t);
-  }, []);
+  }, [showLenses]);
 
   // ── results ──
   const list = useSpaceList(space.id, serverSort(space.sort), libs.data);
@@ -133,12 +181,11 @@ export function Shell({ loc }: { loc: Location }) {
     [],
   );
   const text = useDeferredValue(space.text);
-  const visible = useMemo(
+  const videoItems = useMemo(
     () => visibleItems(list.items, { show: space.show, text, sort: space.sort }),
     [list.items, space.show, text, space.sort],
   );
-  const filtering = space.show !== 'all' || text.trim() !== '';
-  const total = filtering ? visible.length : Math.max(list.total ?? list.items.length, list.items.length);
+  const filtering = space.show !== 'all' || text.trim() !== '' || (combined && space.media !== 'all');
 
   // ── lens choice: per space, remembered on this device ──
   const [choice, setChoice] = useState<Record<string, string>>(() => prefs.get('lens.choice', {}));
@@ -149,11 +196,12 @@ export function Shell({ loc }: { loc: Location }) {
   const server = useServer();
   // The owner's and admins' screens (setting up, adding libraries); everyone else is told who does.
   const admin = server.data?.you?.role === 'owner' || server.data?.you?.role === 'admin';
-  const serverLensList = useServerLenses(Boolean(server.data?.you)).data?.lenses;
+  const serverLensList = useServerLenses(showLenses && Boolean(server.data?.you)).data?.lenses;
   const lenses = useMemo(
     () => {
       // The registry keeps the server's list, so lensById finds them too.
       setServerLenses(serverLensList ?? []);
+      if (kind === 'photos_videos') return CAMERA_LENSES;
       return [...(kind === 'videos' ? [FOLDERS_LENS] : []), ...allLenses().filter((d) => suits(d, kind) || (d.id === 'wall' && kind === 'videos'))];
     },
     // lensVersion: your lenses live in prefs, read again when they change.
@@ -161,22 +209,37 @@ export function Shell({ loc }: { loc: Location }) {
     [kind, lensVersion, serverLensList],
   );
   const key = spaceKey(space.id);
-  const fallback = kind === 'videos' ? 'folders' : 'wall';
-  const lensId = lenses.some((l) => l.id === choice[key]) ? choice[key] : fallback;
-  const def = useMemo<LensDef>(() => lensById(lensId) ?? lenses[0], [lensId, lenses]);
+  const fallback = kind === 'videos' || combined ? 'folders' : 'wall';
+  const requested = combined ? query.get('view') ?? (query.has('folder') ? 'folders' : undefined) : undefined;
+  const preferred = requested === 'all' ? 'wall' : requested ?? choice[key];
+  const lensId = lenses.some((l) => l.id === preferred) ? preferred : fallback;
+  const def = useMemo<LensDef>(() => lenses.find((l) => l.id === lensId) ?? lensById(lensId) ?? lenses[0], [lensId, lenses]);
+  const timeline = lib && (lib.kind === 'photos' || (combined && lensId === 'timeline')) ? lib : null;
+  const { list: mediaList, state: windowState } = useMediaList(combined && !timeline ? lib?.id : undefined, {
+    media: space.media, sort: space.sort, show: space.show, q: text.trim(),
+    folder: lensId === 'folders' ? query.get('folder') ?? '' : undefined,
+  }, resumeMedia?.list);
+  const visible = mediaList ? windowState.items : videoItems;
+  const total = mediaList ? windowState.total ?? 0 : filtering ? visible.length : Math.max(list.total ?? list.items.length, list.items.length);
+  const folderCount = windowState.directory?.folders.reduce((n, f) => n + f.item_count, 0) ?? 0;
+  const folderGrid = useRef<VirtualGridHandle>(null);
+  const [viewing, setViewing] = useState<{ list: MediaList; index: number }>();
+  const viewer = viewing && viewing.list === mediaList ? viewing : undefined;
   const barLenses = useMemo(() => {
+    if (combined) return lenses;
     const pinned = lenses.filter((l) => l.id === 'folders' || pins.includes(l.id));
     return pinned.some((l) => l.id === lensId) ? pinned : [...pinned, ...lenses.filter((l) => l.id === lensId)];
-  }, [lenses, pins, lensId]);
+  }, [combined, lenses, pins, lensId]);
   const pickLens = useCallback(
     (id: string) => {
+      if (combined) setSpaceQuery({ view: id });
       setChoice((c) => {
         const next = { ...c, [key]: id };
         prefs.set('lens.choice', next);
         return next;
       });
     },
-    [key],
+    [key, combined],
   );
   const stepLens = (d: 1 | -1) => {
     const i = barLenses.findIndex((l) => l.id === lensId);
@@ -210,7 +273,8 @@ export function Shell({ loc }: { loc: Location }) {
   const galleryGone = useCallback(() => setGallery(null), []);
   const [failure, setFailure] = useState<{ id: string; name: string } | null>(null);
   // Covered until a page leaving has gone (its poster lands in the lens first, still paused).
-  const covered = Boolean(overlay) || gallery || exits.length > 0;
+  const covered = Boolean(overlay) || gallery || exits.length > 0 || !!viewer;
+  useEffect(() => { mediaList?.hold(covered); }, [mediaList, covered]);
 
   // Before the first paint: a page there when the shell comes up (back from the player)
   // hides the lens bar from the first frame, not one frame later.
@@ -248,6 +312,16 @@ export function Shell({ loc }: { loc: Location }) {
     visibleNow.current = visible;
   });
   const onOpen = useCallback((id: Id, art: Element | null) => {
+    if (id < 0) {
+      if (mediaList) {
+        const index = windowState.items.findIndex((it) => it.id === id);
+        if (index >= 0) {
+          setIslandOpen(false);
+          setViewing({ list: mediaList, index: windowState.offset + index });
+        }
+      }
+      return;
+    }
     // Where its poster is now: the detail page flies it from there.
     const view = activeLens()?.view ?? null;
     const item = visibleNow.current.find((i) => i.id === id);
@@ -258,8 +332,9 @@ export function Shell({ loc }: { loc: Location }) {
     }
     setIslandOpen(false);
     navigateWhenLoaded(`/item/${id}`);
-  }, []);
+  }, [mediaList, windowState.items, windowState.offset]);
   const onIntent = useCallback((item: ItemSummary) => {
+    if (item.id < 0) return;
     prefetchItem(item);
     void preloadRoute('/item/0');
     // The detail page's poster, decoded before you click (it lands sharp).
@@ -333,8 +408,9 @@ export function Shell({ loc }: { loc: Location }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const s = keyState.current;
-      if (s.held) return;
+      if (s.held || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
+      if (t?.closest('dialog')) return;
       const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -369,6 +445,7 @@ export function Shell({ loc }: { loc: Location }) {
         openIsland();
         return;
       }
+      if (!showLenses) return;
       if (e.key === '[' || e.key === ']') {
         stepRef.current(e.key === ']' ? 1 : -1);
         return;
@@ -388,6 +465,7 @@ export function Shell({ loc }: { loc: Location }) {
         return;
       }
       if (e.key === 'Enter') {
+        if (t?.closest('a,button,[role="tab"]') || !activeLens()) return;
         const id = lensFocus();
         if (id !== null) onOpen(id, activeLens()?.view.artOf?.(id) ?? null);
         return;
@@ -400,7 +478,7 @@ export function Shell({ loc }: { loc: Location }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [closeOverlay, onOpen, openGallery, closeGallery]);
+  }, [closeOverlay, onOpen, openGallery, closeGallery, showLenses]);
 
   // ── focus: an overlay takes it (and the library behind goes inert); closing gives it back ──
   const lastFocus = useRef<HTMLElement | null>(null);
@@ -471,17 +549,29 @@ export function Shell({ loc }: { loc: Location }) {
   const spaceName = space.id === 'all' ? 'All' : collectionId !== null ? (collection?.name ?? 'Collection') : (lib?.name ?? 'Library');
 
   return (
-    <div className={styles.shell} data-lens={def.id}>
+    <div className={styles.shell} data-lens={kind === 'photos' ? 'photos' : def.id} data-camera={combined || undefined}>
       <div className={styles.room} aria-hidden="true" ref={registerRoom} />
-      {def.id === 'folders' && lib ? (
-        <main className={styles.flow} id="main" aria-label={spaceName} inert={covered}>
+      {loadingLibrary ? (
+        <main id="main" aria-busy="true" aria-label="Loading library" />
+      ) : timeline ? (
+        <main id="main" aria-label={spaceName} inert={covered || islandOpen}>
+          <PhotoSpace lib={timeline} media={space.media} onCount={onPhotoCount} />
+        </main>
+      ) : def.id === 'folders' && lib ? (
+        <main className={styles.flow} id="main" aria-label={spaceName} inert={covered || islandOpen}>
           <Suspense fallback={null}>
-            <VideoFolders lib={lib} query={new URLSearchParams(space.href.split('?')[1] ?? '')} />
+            {mediaList ? (
+              <MediaFolders grid={folderGrid} resume={mediaList === resumeMedia?.list ? resumeMedia.index : undefined} lib={lib} list={mediaList} state={windowState} query={query} pick={pickLens} open={(id) => onOpen(id, null)} />
+            ) : (
+              <VideoFolders lib={lib} query={query} onWall={() => pickLens('wall')} />
+            )}
           </Suspense>
         </main>
       ) : (
         <main id="main" aria-label={spaceName} inert={covered}>
-          <LensHost
+          {showLenses && <LensHost
+            key={mediaList ? JSON.stringify([lib?.id, space.media, space.show, space.sort, text.trim()]) : 'titles'}
+            window={mediaList ? { offset: windowState.offset, visit: mediaList.visit, anchor: mediaList.anchor } : undefined}
             def={def}
             items={visible}
             total={total}
@@ -498,11 +588,37 @@ export function Shell({ loc }: { loc: Location }) {
             onIntent={onIntent}
             sectionOf={sectionFor}
             onError={onError}
-          />
-          <Empty list={list} visible={visible.length} filtering={filtering} hasLibraries={libs.data ? libs.data.length > 0 : true} failed={failed} unreachable={libsFailed} onRetry={retry} admin={admin} />
+          />}
+          {mediaList ? (<>
+            {(failed || (!windowState.error && !total)) && <div className={styles.empty} role="status">
+              <p>{failed ? `The ${failed} lens couldn’t start. Pick another lens below.` : windowState.total === null ? 'Loading library…' : filtering ? 'Nothing matches these filters.' : 'No photos or videos yet.'}</p>
+              {filtering && !failed && windowState.total === 0 && <button type="button" className="btn" onClick={() => setSpaceQuery({ q: null, show: null, media: null })}>Clear filters</button>}
+            </div>}
+          </>) : <Empty list={list} visible={visible.length} filtering={filtering} hasLibraries={libs.data ? libs.data.length > 0 : true} failed={failed} unreachable={libsFailed} onRetry={retry} admin={admin}
+            photos={space.id === 'all' ? libs.data?.filter((l) => hasTimeline(l.kind)) : undefined} />}
         </main>
       )}
-      {def.edges && !overlay && (
+      {viewer && <Suspense fallback={null}>
+        <MediaViewer list={viewer.list} index={viewer.index} play={(index, id) => {
+          lastMediaPlay = { key: loc.key, list: viewer.list, index };
+          setLensFocus(id);
+          startPlay(id);
+        }} close={(index) => {
+          setViewing(undefined);
+          requestAnimationFrame(() => folderGrid.current?.focusIndex(index));
+        }} />
+      </Suspense>}
+      {mediaList && !covered && !islandOpen && (!!windowState.error || windowState.changed || windowState.pending > 0) && (
+        <div className={`${styles.mediaStatus} glass`} role="status">
+          {windowState.error ? (
+            <button type="button" onClick={mediaList.retry}>Couldn’t load media. Retry</button>
+          ) : <>
+            {windowState.pending > 0 && <span>{windowState.paused ? 'Colour indexing needs background jobs' : `Indexing colours · ${windowState.pending.toLocaleString()} photos left`}</span>}
+            {windowState.changed && <button type="button" onClick={mediaList.refresh}>Refresh</button>}
+          </>}
+        </div>
+      )}
+      {showLenses && def.edges && !overlay && (
         <>
           <div className="scroll-edge" data-side="top" aria-hidden="true" />
           <div className="scroll-edge" data-side="bottom" aria-hidden="true" />
@@ -516,8 +632,11 @@ export function Shell({ loc }: { loc: Location }) {
         <Island
           spaceId={space.id}
           spaceName={spaceName}
-          count={list.total === null && !filtering ? null : total}
-          text={space.text}
+          count={timeline ? photoCount : mediaList ? (windowState.total === null ? null : total + folderCount) : list.total === null && !filtering ? null : total}
+          text={timeline && combined ? '' : space.text}
+          media={combined ? space.media : undefined}
+          timeline={!!timeline && combined}
+          onMedia={(media) => setSpaceQuery({ media: media === 'all' ? null : media })}
           show={space.show}
           sort={space.sort}
           libraries={libs.data}
@@ -529,9 +648,18 @@ export function Shell({ loc }: { loc: Location }) {
             setIslandOpen(o);
             if (!o) setSeed(null);
           }}
-          onText={(q) => setSpaceQuery({ q: q || null })}
-          onShow={(s) => setSpaceQuery({ show: s === 'all' ? null : s })}
-          onSort={(s) => setSpaceQuery({ sort: s === 'title' ? null : s })}
+          onText={(q) => {
+            if (combined && timeline && q) pickLens('wall');
+            setSpaceQuery({ q: q || null });
+          }}
+          onShow={(s) => {
+            if (combined && timeline && s !== 'all') pickLens('wall');
+            setSpaceQuery({ show: s === 'all' ? null : s });
+          }}
+          onSort={(s) => {
+            if (combined && timeline && s !== '-year') pickLens('wall');
+            setSpaceQuery({ sort: s === 'title' ? null : s });
+          }}
           onSpace={(id) => {
             setIslandOpen(false);
             goToSpace(id, space.sort);
@@ -546,10 +674,10 @@ export function Shell({ loc }: { loc: Location }) {
             startPlay(it.id);
           }}
         />
-        <Corner onLenses={openGallery} />
+        <Corner onLenses={showLenses ? openGallery : undefined} />
       </header>
 
-      <nav
+      {showLenses && <nav
         className={styles.bottom}
         aria-label="Lenses"
         data-mini={mini || undefined}
@@ -569,18 +697,19 @@ export function Shell({ loc }: { loc: Location }) {
           if (!e.currentTarget.contains(e.relatedTarget)) barHot.current = false;
         }}
       >
-        <LensBar lenses={barLenses} current={def.id} mini={mini} accessory={def.id === 'folders' ? null : accessory} onPick={pickLens} onMore={openGallery} />
-      </nav>
+        <LensBar lenses={barLenses} current={def.id} mini={mini} accessory={def.id === 'folders' || timeline ? null : accessory} onPick={pickLens} onMore={openGallery} />
+      </nav>}
 
       {galleryState && (
         <Suspense fallback={null}>
         <LensGallery
           key={galleryKey}
+          fixed={combined}
           lenses={lenses}
           current={def.id}
           pins={pins}
           items={visible}
-          total={total}
+          total={combined ? visible.length : total}
           theme={theme}
           phone={phone}
           safe={safe}
@@ -665,6 +794,7 @@ function registerRoom(node: HTMLDivElement | null) {
 }
 
 function Empty({
+  photos,
   list,
   visible,
   filtering,
@@ -674,6 +804,7 @@ function Empty({
   onRetry,
   admin,
 }: {
+  photos?: { id: Id; name: string }[];
   list: ReturnType<typeof useSpaceList>;
   visible: number;
   filtering: boolean;
@@ -703,7 +834,7 @@ function Empty({
     body = admin ? (
       <>
         <h1 className="display-l">Welcome to flux</h1>
-        <p>Pick the folders that hold your films and shows, and flux has them browsable in seconds.</p>
+        <p>Choose folders for your films, shows, videos and photos.</p>
         <Link to="/setup" className="btn btn-primary">
           Set up flux
         </Link>
@@ -711,7 +842,7 @@ function Empty({
     ) : (
       <>
         <h1 className="display-l">Nothing here yet</h1>
-        <p>flux’s owner adds the films and shows: on the computer flux runs on, or from this browser with an owner link.</p>
+        <p>The owner can add libraries on the computer running flux or from this browser with an owner link.</p>
         <Link to="/setup" className="btn">
           How to set flux up
         </Link>
@@ -726,6 +857,8 @@ function Empty({
         </button>
       </>
     );
+  else if (list.done && list.items.length === 0 && photos?.length)
+    body = <><h1 className="display-l">Photo libraries</h1>{photos.map((l) => <Link key={l.id} className="btn" to={`/library/${l.id}`}>{l.name}</Link>)}</>;
   else if (list.done && list.items.length === 0) body = <p>This library is empty. Add files to its folders and flux will pick them up.</p>;
   if (!body) return null;
   return (

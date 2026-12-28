@@ -35,12 +35,14 @@ struct LibraryScreen: View {
         case "movies": "film"
         case "shows": "tv"
         case "videos": "video"
+        case "photos": "photo.on.rectangle.angled"
+        case "photos_videos": "photo.on.rectangle"
         default: "rectangle.stack"
         }
     }
 
     private func detail(for library: Library) -> String {
-        let noun = library.kind == "videos" ? "video" : "title"
+        let noun = library.combinesMedia ? "item" : library.kind == "photos" ? "photo" : library.kind == "videos" ? "video" : "title"
         let total = "\(library.itemCount.formatted()) \(noun)" + (library.itemCount == 1 ? "" : "s")
         switch library.scan.state {
         case "scanning": return "\(total) · Scanning"

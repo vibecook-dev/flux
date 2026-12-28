@@ -79,6 +79,30 @@ cargo test --workspace
 
 The benchmark and end-to-end harnesses (`tools/bench/`, `web/scripts/`) also need `FLUX_WORK`, a scratch directory for results, clones and temp files. `FLUX_TEST_MEDIA` defaults to `$FLUX_WORK/media` there. They stop with a message naming the variable when one they need is unset. Treat the corpus as read-only: harnesses that modify a library work on a clone under `$FLUX_WORK`.
 
+## Photo tests
+
+Normal workspace and web tests use small, synthetic fixtures. The following opt-in checks measure different layers. See [photo research](research/10-photo-libraries.md) for methodology.
+
+```sh
+cargo test --release --locked -p flux-catalog --test photos million -- --ignored --nocapture
+python3 tools/corpus/gen-photo-samples.py --out target/photo-samples
+FLUX_PHOTO_BENCH="$PWD/target/photo-samples" cargo test --release --locked -p flux-photo --test bench -- --ignored --nocapture
+cargo build --release --locked -p flux-server
+(cd web && VITE_FLUX_API=/ pnpm build && FLUX_WORK=/path/to/scratch PHOTOS=10000 pnpm e2e:photos)
+```
+
+The catalog tests create a million photos with identical capture times, then check a shared timeline with a single older video. Add `--test-threads=1` to measure the two cases separately. The codec test reads a flat directory of sample images. Its optional generator needs NumPy, Pillow and pillow-heif and writes to a new directory. Set `FLUX_PHOTO_BENCH` to an absolute path if running the test from Cargo, which executes tests in the package directory. The browser test uses Chrome and the release server on loopback with a fresh catalog, generated images, screenshots and a JSON report under `FLUX_WORK`. It accepts `PHOTOS` of at least 1,200 and an optional `E2E_PORT`.
+
+To check a local library, point the following opt-in test at a stable photo root you have permission to read. It scans twice, checks the timeline and folders against each other and renders a sample. It runs the router in process without a network listener. The catalog and preview cache live in a temporary directory. It expects the files to stay unchanged throughout. Large collections on a cold disk can take hours.
+
+```sh
+FLUX_PHOTO_LIBRARY=/path/to/photos cargo test --release --locked -p flux-server --test photo_library -- --ignored --nocapture
+```
+
+Set `FLUX_PHOTO_EXPECT` to a known count of visible photos to check for omissions. Set `FLUX_PHOTO_EXPECT_VIDEOS` to the expected count of video items in the source to run a combined scan, check both filters and verify video folder membership. Alternatively, `FLUX_PHOTO_ADD_CLIP=1` with ffmpeg adds a synthetic clip in a separate temporary root. The generated clip is extra and excluded from the expected count. Legacy video formats can need FFprobe on import. The warm scan checks that neither image headers nor clips are read again.
+
+For the Chrome test, set `FLUX_FFMPEG` to the executable to exercise setup, both ways to enable a shared timeline, filtering, playback and returning from the player. It places two clips older than all the pictures into the large test library and verifies the Videos filter finds them with a single page request and one month summary. Setting `FLUX_FFPROBE` too enables an MPEG program stream playback check. Use `PHOTO_RTT_MS` to inject network latency. `PHOTO_FRAMES=1` enables background jobs and checks the video frame. Set `PHOTO_SAMPLES` to the absolute path of the generated samples for a more demanding browser test. It links copies of ten generated JPEGs inside scratch, so choose a scratch filesystem with hard link support. Keep personal media, paths, caches and private benchmark output out of the repository.
+
 ## Commits and releases
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):

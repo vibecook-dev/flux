@@ -29,7 +29,9 @@ Use **Server → Disconnect** to forget the connection locally. If the server is
 ## Watch media
 
 - **Home** shows where to resume, the next unplayed episode and recently added titles. Pull down to refresh.
-- **Library** supports sorting, watch-state and format filters, and folders in video libraries. **Search** covers all libraries.
+- Video libraries support sorting, watch-state and format filters, and folders. **Search** finds video titles across libraries.
+- Open [Photos & Videos](../docs/PHOTOS.md) in **Folders** to browse directories, **Gallery** to see everything in a grid, or **Timeline** to jump to a month. The separate **All**, **Photos** and **Videos** row works in all three views. In Folders and Gallery, search by name or year and use the filter and sort menus. **Colour** starts a background pass on the server. Tap **Refresh colours** to update the order. A **Photos** library opens directly in its timeline.
+- Tap a clip to play it. Tap a picture to open it, swipe in the current sort order, zoom and drag to pan. The app requests small thumbnails and a larger preview when needed. Use the web client to download originals. Every server viewer can access originals, including their embedded location data.
 - Open a title to choose a version, audio track, subtitle or chapter. AVPlayer plays supported MP4 and MOV files directly. Other formats and explicit track choices use HLS. Picture subtitles require the server to transcode the video.
 - Use the system controls to seek and the AirPlay picker to change destinations. After an interruption, **Try again** uses the latest known local position. If saving progress fails, tap **Retry** before closing to avoid losing your place.
 

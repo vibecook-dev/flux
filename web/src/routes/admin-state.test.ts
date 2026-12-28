@@ -37,6 +37,11 @@ describe('an offline drive in words (e2e: the card said “Partly offline” and
   });
   const offline = offlineRoots([away], new Map());
 
+  it('distinguishes completed scans with watching disabled from a new library', () => {
+    expect(stateLabel(lib({ scan: status({ state: 'idle' }) }), offline)).toBe('Ready');
+    expect(stateLabel(lib({ scan: status({ state: 'idle', finished_at: null }) }), offline)).toBe('Not scanned yet');
+  });
+
   it('a library whose only folder is gone is “Offline”, not “Partly offline”', () => {
     expect(stateLabel(away, offline)).toBe('Offline');
     const two = lib({ ...away, roots: [...away.roots, { path: '/m/other', available: true, last_seen: null }] });
@@ -99,6 +104,16 @@ describe('scan counters count files and titles separately (e2e P2 #6)', () => {
     expect(lastScanLine(rescan, ago, count)).toBe('Last scan now in 0.1 s · 3811 files checked, 12 read · 10 added, 2 updated');
     const touched = lib({ scan: status({ files_seen: 20, files_probed: 2 }) });
     expect(lastScanLine(touched, ago, count)).toBe('Last scan now in 0.1 s · 20 files checked, 2 read · nothing changed in the library');
+  });
+
+  it('separates discovery, finished files and header reads for photos', () => {
+    const imported = lib({ kind: 'photos', item_count: 1000, scan: status({
+      files_seen: 150, files_probed: 50, items_added: 1000, items_updated: 50, files_total: null,
+    }) });
+    expect(scanCounters(imported, count)).toEqual([
+      ['Files found', '1000'], ['Files checked', '150'], ['Headers read', '50'],
+    ]);
+    expect(lastScanLine(imported, ago, count)).toBe('Last scan now in 0.1 s · 150 files checked, 50 read · 1000 photos');
   });
 
   it('the live readout shows files found and read, and the library’s titles, not item-level added/updated', () => {
