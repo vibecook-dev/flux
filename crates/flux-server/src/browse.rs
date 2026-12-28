@@ -1,7 +1,6 @@
-//! The folder browser the setup screen adds libraries with (Owners and
-//! Admins, `GET /api/v1/admin/browse`): the folders on this server, how many
-//! videos each holds, and what a folder's videos look like (films, shows,
-//! home videos), so a person picks a folder rather than typing its path.
+//! The setup screen uses `GET /api/v1/admin/browse` to help owners and
+//! admins pick a folder. It estimates photo and video counts and suggests
+//! a library kind based on the names it finds.
 //!
 //! Names only: no file is opened, and only links are followed with a `stat`.
 //! Counting stops at a time budget, checked at every entry, because a
@@ -17,17 +16,17 @@ use std::time::{Duration, Instant};
 use flux_core::api::{BrowseFolder, FolderSummary};
 use flux_core::names::{GuessKind, LibraryKind};
 
-/// How long counting the videos of a listing's folders may take, in all.
+/// Total time for counting media in the listed folders.
 const COUNT_BUDGET: Duration = Duration::from_millis(700);
-/// How long looking at the chosen folder's videos may take.
+/// Time budget for sampling the chosen folder.
 const SUMMARY_BUDGET: Duration = Duration::from_millis(1500);
 /// How long listing a folder's folders may take (the rest are left out).
 const LIST_BUDGET: Duration = Duration::from_secs(3);
-/// Videos counted per folder, at most (more shows as "1,000+").
+/// Combined limit on video and photo names counted per folder.
 pub const COUNT_CAP: u32 = 1000;
 /// Folders listed, at most.
 const LIST_CAP: usize = 2000;
-/// Videos whose names the summary reads, at most.
+/// Combined limit on photo and video names considered for the suggestion.
 const SUMMARY_CAP: u32 = 600;
 /// Folder levels counted below a listed folder (`Films/Heat (1995)/Heat.mkv`).
 const COUNT_DEPTH: usize = 2;
@@ -122,6 +121,7 @@ pub fn starting_places() -> Vec<BrowseFolder> {
                 name,
                 path: p,
                 videos: None,
+                photos: None,
             });
         }
     };
@@ -207,22 +207,23 @@ pub fn list(dir: &Path) -> std::io::Result<Vec<BrowseFolder>> {
     Ok(folders
         .into_iter()
         .map(|(name, path)| {
-            let videos = (start.elapsed() < COUNT_BUDGET)
-                .then(|| count_videos(&path, COUNT_DEPTH, start + COUNT_BUDGET))
+            let counts = (start.elapsed() < COUNT_BUDGET)
+                .then(|| count_media(&path, COUNT_DEPTH, start + COUNT_BUDGET))
                 .flatten();
             BrowseFolder {
                 name,
                 path: path.to_string_lossy().into_owned(),
-                videos,
+                videos: counts.map(|x| x.0),
+                photos: counts.map(|x| x.1),
             }
         })
         .collect())
 }
 
-/// Video files in `dir` and `depth` levels below, up to [`COUNT_CAP`];
+/// Media files in `dir` and `depth` levels below, up to [`COUNT_CAP`];
 /// `None` if `deadline` passed first.
-fn count_videos(dir: &Path, depth: usize, deadline: Instant) -> Option<u32> {
-    let mut n = 0u32;
+fn count_media(dir: &Path, depth: usize, deadline: Instant) -> Option<(u32, u32)> {
+    let (mut videos, mut photos) = (0, 0);
     let mut stack = vec![(dir.to_path_buf(), 0usize)];
     while let Some((d, level)) = stack.pop() {
         if Instant::now() > deadline {
@@ -244,21 +245,23 @@ fn count_videos(dir: &Path, depth: usize, deadline: Instant) -> Option<u32> {
                     stack.push((e.path(), level + 1));
                 }
             } else if flux_names::is_video_file(&name) {
-                n += 1;
-                if n >= COUNT_CAP {
-                    return Some(COUNT_CAP);
-                }
+                videos += 1;
+            } else if flux_core::is_photo_file(&name) {
+                photos += 1;
+            }
+            if videos + photos >= COUNT_CAP {
+                return Some((videos, photos));
             }
         }
     }
-    Some(n)
+    Some((videos, photos))
 }
 
-/// What the videos in `dir` look like: how many, how many read as films or
-/// as episodes, and the library kind that fits.
+/// Estimate photo and video counts in `dir` and suggest a library kind.
 pub fn summarize(dir: &Path) -> FolderSummary {
     let deadline = Instant::now() + SUMMARY_BUDGET;
     let (mut videos, mut films, mut episodes, mut more) = (0u32, 0u32, 0u32, false);
+    let mut photos = 0;
     let mut stack = vec![(PathBuf::new(), 0usize)];
     'walk: while let Some((rel, level)) = stack.pop() {
         if Instant::now() > deadline {
@@ -283,6 +286,14 @@ pub fn summarize(dir: &Path) -> FolderSummary {
                 }
                 continue;
             }
+            if flux_core::is_photo_file(&name) {
+                photos += 1;
+                if videos + photos >= SUMMARY_CAP {
+                    more = true;
+                    break 'walk;
+                }
+                continue;
+            }
             if !flux_names::is_video_file(&name) {
                 continue;
             }
@@ -294,7 +305,7 @@ pub fn summarize(dir: &Path) -> FolderSummary {
                 GuessKind::Movie if guess.year.is_some() || guess.confidence >= 0.6 => films += 1,
                 _ => {}
             }
-            if videos >= SUMMARY_CAP {
+            if videos + photos >= SUMMARY_CAP {
                 more = true;
                 break 'walk;
             }
@@ -302,10 +313,19 @@ pub fn summarize(dir: &Path) -> FolderSummary {
     }
     FolderSummary {
         videos,
+        photos,
         more,
         films,
         episodes,
-        kind: kind_for(videos, films, episodes),
+        // Movie folders often contain artwork. Suggest a combined timeline
+        // only for photos alongside likely home videos.
+        kind: if photos > 0 && videos == 0 {
+            Some(LibraryKind::Photos)
+        } else if photos > 0 && kind_for(videos, films, episodes) == Some(LibraryKind::Videos) {
+            Some(LibraryKind::PhotosVideos)
+        } else {
+            kind_for(videos, films, episodes)
+        },
         taken_by: None,
     }
 }
@@ -419,6 +439,8 @@ mod tests {
         );
 
         let empty = tempfile::tempdir().unwrap();
+        touch(camera.path(), "IMG_1236.HEIC");
+        assert_eq!(summarize(camera.path()).kind, Some(LibraryKind::PhotosVideos));
         touch(empty.path(), "readme.txt");
         assert_eq!(summarize(empty.path()).kind, None);
     }

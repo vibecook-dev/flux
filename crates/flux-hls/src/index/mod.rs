@@ -583,6 +583,7 @@ impl PlaybackIndex {
             faststart: None,
             needs_frame_sei: false,
             warnings: self.warnings.clone(),
+            creation_time_s: None,
             probe_version: PROBE_VERSION,
             bytes_read: self.stats.bytes_read,
             reads: self.stats.reads as u32,

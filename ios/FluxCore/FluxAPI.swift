@@ -62,6 +62,64 @@ struct FluxAPI: Sendable {
         ])
     }
 
+    func cameraPage(libraryID: Int64, query: CameraQuery, media: PhotoFilter = .all,
+                    offset: Int = 0, limit: Int = CameraPage.pageSize) async throws -> CameraPage {
+        try await get("/api/v1/libraries/\(libraryID)/media", query: [
+            ("folder", query.folder), ("media", media.parameter), ("sort", query.sort.rawValue),
+            ("show", query.show == .all ? nil : query.show.rawValue), ("q", query.search),
+            ("offset", String(offset)), ("limit", String(limit))
+        ])
+    }
+
+    func photoExtension(libraryID: Int64, folderID: Int64?, query: CameraQuery?,
+                        media: PhotoFilter, cursor: String) async throws -> PhotoPage {
+        if let query {
+            guard let offset = Int(cursor), offset >= 0 else { throw FluxError.invalidResponse }
+            return try await cameraPage(libraryID: libraryID, query: query, media: media, offset: offset).windowPage
+        }
+        return try await photos(libraryID: libraryID, folder: folderID, cursor: cursor, media: media)
+    }
+
+    func photoMonths(libraryID: Int64, media: PhotoFilter = .all) async throws -> [PhotoMonth] {
+        try await get("/api/v1/libraries/\(libraryID)/photos/months", query: [("media", media.parameter)])
+    }
+
+    func photoLanding(libraryID: Int64, folder: Int64?, month: Int?, media: PhotoFilter = .all) async throws -> ([PhotoMonth], PhotoPage) {
+        if let folder {
+            return ([], try await photos(libraryID: libraryID, folder: folder, media: media))
+        }
+        async let dates = photoMonths(libraryID: libraryID, media: media)
+        async let page = photos(libraryID: libraryID, month: month, media: media)
+        return try await (dates, page)
+    }
+
+    func photoFolders(libraryID: Int64, search: String = "", cursor: String? = nil, media: PhotoFilter = .all) async throws -> PhotoFolderPage {
+        try await get("/api/v1/libraries/\(libraryID)/photos/folders", query: [
+            ("q", search.isEmpty ? nil : search), ("cursor", cursor), ("limit", "48"), ("media", media.parameter)
+        ])
+    }
+
+    func photos(libraryID: Int64, folder: Int64? = nil, month: Int? = nil, cursor: String? = nil, media: PhotoFilter = .all) async throws -> PhotoPage {
+        try await get("/api/v1/libraries/\(libraryID)/photos", query: [
+            ("folder", folder.map { String($0) }), ("media", media.parameter),
+            ("month", folder == nil && cursor == nil ? month.map { String($0) } : nil), ("cursor", cursor), ("limit", "96")
+        ])
+    }
+
+    enum PhotoSize: String { case thumb, preview }
+
+    func photoURL(_ photo: Photo, size: PhotoSize) throws -> URL {
+        if let clip = photo.video {
+            guard let art = clip.artUrl else { throw FluxError.invalidResource }
+            return try resourceURL(art, width: size == .thumb ? 480 : 1280)
+        }
+        var path = URLComponents()
+        path.path = "/api/v1/photos/\(photo.id)/\(size.rawValue)"
+        path.queryItems = [URLQueryItem(name: "v", value: photo.version)]
+        guard let value = path.string else { throw FluxError.invalidResource }
+        return try resourceURL(value)
+    }
+
     func search(_ query: String) async throws -> [MediaItem] {
         try await get("/api/v1/search", query: [("q", query)])
     }
@@ -135,7 +193,8 @@ struct FluxAPI: Sendable {
                 throw FluxError.invalidResource
             }
             parts.queryItems = query.compactMap { key, value in
-                guard let value, !value.isEmpty else { return nil }
+                // The mixed browser distinguishes folder= from an absent folder.
+                guard let value, !value.isEmpty || (key == "folder" && path.hasSuffix("/media")) else { return nil }
                 return URLQueryItem(name: key, value: value)
             }
             // The server uses form decoding, so a literal plus must be escaped.

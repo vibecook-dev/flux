@@ -287,7 +287,7 @@ impl Writer {
     /// [`Writer::exec`] for commands that change neither `file` rows nor
     /// which items exist (user state, art, jobs, metadata): cached library
     /// counts stay valid.
-    fn exec_quiet<T, F>(&self, f: F) -> Request<T>
+    pub(crate) fn exec_quiet<T, F>(&self, f: F) -> Request<T>
     where
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,

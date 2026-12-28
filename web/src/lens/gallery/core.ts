@@ -87,6 +87,11 @@ export const plural = (n: number, one: string, many: string) => `${formatCount(n
 
 /** What a room holds, like an exhibition room's introduction: "52 films, 1990–1999". */
 export function roomByline(items: readonly ItemSummary[]): string {
+  if (items.length && 'media' in items[0]) {
+    const photos = items.filter((it) => it.id < 0).length;
+    const videos = items.length - photos;
+    return [photos && plural(photos, 'photo', 'photos'), videos && plural(videos, 'video', 'videos')].filter(Boolean).join(' and ');
+  }
   let films = 0;
   let shows = 0;
   let other = 0;
@@ -135,7 +140,7 @@ export function wallLines(item: ItemSummary, now = Date.now()): WallLines {
       what = item.parent_title ? `Extra · ${item.parent_title}` : 'Extra';
       break;
     default:
-      what = 'Film';
+      what = 'media' in item ? (item.id < 0 ? 'Photo' : 'Video') : 'Film';
   }
   const prog = progressFraction(item);
   let status = '';
@@ -310,6 +315,7 @@ export abstract class GalleryCore implements LensView {
   protected mode: 'walk' | 'view' = 'walk';
   protected tween: Tween | null = null;
   protected focusIdx = -2;
+  private jumpTo: number | null = null;
   protected raf = 0;
   protected paused = false;
   /** Inside the animation frame: a renderer can draw now rather than ask for a frame. */
@@ -348,7 +354,8 @@ export abstract class GalleryCore implements LensView {
     this.root.append(this.fog);
     this.measure();
     this.hang(this.items);
-    const i = this.ctx.focus !== null ? this.works.findIndex((w) => w.item.id === this.ctx.focus) : -1;
+    const focus = this.ctx.window ? this.ctx.window.anchor(this.ctx.focus) : this.ctx.focus;
+    const i = focus !== null ? this.works.findIndex((w) => w.item.id === focus) : -1;
     // Start at the focused work, or at the first one; walk back for the entrance view.
     this.t = this.tv = this.mini ? -0.35 : i >= 0 ? i : this.works.length ? 0 : -1;
     this.snapPose();
@@ -515,6 +522,7 @@ export abstract class GalleryCore implements LensView {
   }
 
   private emitFocus(): void {
+    if (this.jumpTo !== null) return;
     const n = this.works.length;
     if (!n) return;
     const idx = clamp(Math.round(this.t), 0, n - 1);
@@ -524,6 +532,8 @@ export abstract class GalleryCore implements LensView {
     if (!this.mini) {
       this.ctx.setFocus(it.id);
       this.ctx.intent(it);
+      const win = this.ctx.window;
+      if (win) win.visit(win.offset + idx, win.offset + idx + 1);
     }
     this.root.style.setProperty('--gal-tint', paletteOf(it).c1);
     this.focused(idx);
@@ -667,6 +677,18 @@ export abstract class GalleryCore implements LensView {
   }
 
   key(e: KeyboardEvent): boolean {
+    const win = this.ctx.window;
+    if (win && this.total && (e.key === 'Home' || e.key === 'End')) {
+      const global = e.key === 'Home' ? 0 : this.total - 1;
+      if (global < win.offset || global >= win.offset + this.items.length) {
+        this.touch();
+        this.tv = this.t;
+        this.jumpTo = global;
+        win.visit(global, global + 1);
+        return true;
+      }
+      this.jumpTo = null;
+    }
     if (e.key === 'Enter' && this.works.length) {
       this.openAt(clamp(Math.round(this.t), 0, this.works.length - 1));
       return true;
@@ -689,6 +711,23 @@ export abstract class GalleryCore implements LensView {
   // ── contract ──
 
   update(items: readonly ItemSummary[], total: number): void {
+    if (this.jumpTo !== null && this.ctx.window) {
+      const idx = Math.min(this.jumpTo, total - 1) - this.ctx.window.offset;
+      if (!total || (idx >= 0 && idx < items.length)) {
+        this.jumpTo = null;
+        this.total = total;
+        this.tween = null;
+        this.mode = 'walk';
+        this.hang(items);
+        this.t = this.tv = total ? idx : -1;
+        this.focusIdx = -2;
+        this.snapPose();
+        this.showChanged(true);
+        this.apply();
+        this.emitFocus();
+        return;
+      }
+    }
     const grew = isGrowth(this.items, items);
     this.total = total;
     if (grew) {

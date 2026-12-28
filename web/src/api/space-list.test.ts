@@ -64,7 +64,7 @@ describe('mergeSorted', () => {
 describe('allLibraries', () => {
   it('leaves videos libraries out of All', () => {
     const lib = (id: number, kind: Library['kind']) => ({ id, kind }) as Library;
-    expect(allLibraries([lib(1, 'movies'), lib(2, 'videos'), lib(3, 'shows')]).map((l) => l.id)).toEqual([1, 3]);
+    expect(allLibraries([lib(1, 'movies'), lib(2, 'videos'), lib(3, 'shows'), lib(4, 'photos'), lib(5, 'photos_videos')]).map((l) => l.id)).toEqual([1, 3]);
   });
 });
 

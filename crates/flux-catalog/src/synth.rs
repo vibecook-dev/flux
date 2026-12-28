@@ -198,6 +198,7 @@ pub fn probe_from_ffprobe(doc: &Value, file_name: &str, size: u64) -> ProbeResul
         faststart: None,
         needs_frame_sei: false,
         warnings: Vec::new(),
+        creation_time_s: None,
         probe_version: PROBE_VERSION,
         bytes_read: 0,
         reads: 0,

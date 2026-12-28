@@ -80,6 +80,7 @@ pub(crate) fn empty_result(container: Container) -> ProbeResult {
         faststart: None,
         needs_frame_sei: false,
         warnings: Vec::new(),
+        creation_time_s: None,
         probe_version: PROBE_VERSION,
         bytes_read: 0,
         reads: 0,

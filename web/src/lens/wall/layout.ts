@@ -47,6 +47,9 @@ export interface WallLayout {
 }
 
 export interface LayoutInput {
+  /** A mixed library window. Square photos keep their global row and
+   * column, even when a page boundary falls partway into a row. */
+  offset?: number;
   /** Titles loaded so far. */
   count: number;
   /** Titles in the space (the rest show as placeholders). */
@@ -69,12 +72,30 @@ export interface LayoutInput {
 export function layoutWall(o: LayoutInput): WallLayout {
   const cols = Math.max(1, Math.round((o.inner + o.gap) / (o.w + o.gap)));
   const tileW = (o.inner - o.gap * (cols - 1)) / cols;
-  const tileH = tileW * 1.5 + o.cap;
+  const tileH = tileW * (o.offset === undefined ? 1.5 : 1) + o.cap;
   const n = o.count;
   const px = new Float64Array(n);
   const py = new Float64Array(n);
   const rowOf = new Int32Array(n);
   const rows: Row[] = [];
+  if (o.offset !== undefined) {
+    const stride = tileH + o.gap;
+    for (let start = 0; start < n;) {
+      const first = o.offset + start;
+      const column = first % cols;
+      const end = Math.min(n, start + cols - column);
+      const y = o.top + Math.floor(first / cols) * stride;
+      rows.push({ kind: 'items', y, h: stride, start, end, section: '', count: end - start });
+      for (let k = start; k < end; k++) {
+        px[k] = o.padL + (column + k - start) * (tileW + o.gap);
+        py[k] = y;
+        rowOf[k] = rows.length - 1;
+      }
+      start = end;
+    }
+    const height = o.top + Math.ceil(o.total / cols) * stride + o.bottom;
+    return { rows, px, py, rowOf, cols, tileW, tileH, height };
+  }
   let y = o.top;
   let i = 0;
   while (i < n) {

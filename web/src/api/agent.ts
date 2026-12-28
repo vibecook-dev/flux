@@ -490,7 +490,7 @@ export async function manifest(): Promise<Manifest> {
 }
 
 /** The libraries' kinds an agent can't match (`videos`). */
-export const UNMATCHED_LIBRARY_KINDS: readonly LibraryKind[] = ['videos'];
+export const UNMATCHED_LIBRARY_KINDS: readonly LibraryKind[] = ['videos', 'photos', 'photos_videos'];
 
 /** Field names as people read them. */
 export const FIELD_NAMES: Record<string, string> = {

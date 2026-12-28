@@ -225,10 +225,12 @@ impl Inner {
                 Err(ErrRepr::UnknownLibrary(lib))
             };
         }
-        let want_resume = self.opts.startup == crate::StartupCatchUp::MilleResume;
+        let want_resume =
+            self.opts.startup == crate::StartupCatchUp::MilleResume && !roots[0].library_kind.has_timeline();
         let mut done: HashSet<Id> = HashSet::new();
         let mut complete = true;
         let mut resume = Vec::new();
+        let mut photo_headers = Vec::new();
         loop {
             if job.is_cancelled() {
                 return Err(ErrRepr::Cancelled);
@@ -251,9 +253,19 @@ impl Inner {
             if let Some(entries) = r.resume {
                 resume.push(entries);
             }
+            if let Some(headers) = r.headers {
+                photo_headers.push(*headers);
+            }
         }
         if !job.is_sealed() {
             job.seal();
+        }
+        if roots[0].library_kind.has_timeline() {
+            let p = &job.progress;
+            p.files_total
+                .store(p.media_files.load(Ordering::Relaxed), Ordering::Relaxed);
+            self.progress_event(job);
+            crate::photos::Headers::run_all(&mut photo_headers)?;
         }
         if want_resume && complete && matches!(job.kind(), JobKind::Library(_)) {
             for r in resume {

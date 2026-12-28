@@ -6,6 +6,7 @@
  * against the MSW mock in Node; the app uses the `api` singleton.
  */
 import { API_BASE, resolveUrl } from '../config';
+import type { Show, Sort } from '../lens/sections';
 import type {
   Addresses,
   ArtRef,
@@ -14,6 +15,7 @@ import type {
   ClaimOwner,
   CreateInvite,
   CreateLibrary,
+  EnableTimeline,
   DeviceInfo,
   FolderPage,
   FolderSort,
@@ -26,9 +28,14 @@ import type {
   Library,
   LibrarySort,
   MarkWatched,
+  MediaPage,
   MediaTools,
   OwnerLink,
   Page,
+  PhotoFilter,
+  PhotoFolderPage,
+  PhotoMonth,
+  PhotoPage,
   PlanPreview,
   PlayRequest,
   PlayResponse,
@@ -146,14 +153,27 @@ export function artWidthBucket(cssPx: number, dpr = 1): number {
 /** `ArtRef.url` with the `?w=` resize hint the server understands. */
 export function artUrl(ref: ArtRef, width: number): string {
   const url = resolveUrl(ref.url);
+  if (ref.url.startsWith('/api/v1/photos/')) return url;
   return `${url}${url.includes('?') ? '&' : '?'}w=${width}`;
 }
 
 /** `srcset` for an image displayed at `cssPx` wide (1× and 2× buckets). */
 export function artSrcSet(ref: ArtRef, cssPx: number): string {
+  // Keep the same thumbnail cache key across all four views.
+  if (ref.url.startsWith('/api/v1/photos/')) return '';
   const one = artWidthBucket(cssPx, 1);
   const two = artWidthBucket(cssPx, 2);
   return one === two ? `${artUrl(ref, one)} ${one}w` : `${artUrl(ref, one)} ${one}w, ${artUrl(ref, two)} ${two}w`;
+}
+
+export interface MediaQuery {
+  folder?: string;
+  media: PhotoFilter;
+  sort: Sort;
+  show: Show;
+  q: string;
+  offset: number;
+  limit: number;
 }
 
 export function createFluxClient(opts: FluxClientOptions) {
@@ -194,7 +214,37 @@ export function createFluxClient(opts: FluxClientOptions) {
     /** POST /api/v1/libraries */
     createLibrary: (body: CreateLibrary) => post<Library>('/api/v1/libraries', body),
     /** POST /api/v1/libraries/{id}/scan */
+    enableTimeline: (id: Id, body: EnableTimeline) => post<Library>(`/api/v1/libraries/${id}/photos-videos`, body),
     scanLibrary: (id: Id) => post<ScanStatus>(`/api/v1/libraries/${id}/scan`),
+    media: (id: Id, q: MediaQuery, signal?: AbortSignal) => {
+      const params = new URLSearchParams();
+      if (q.folder !== undefined) params.set('folder', q.folder);
+      if (q.media !== 'all') params.set('media', q.media);
+      if (q.show !== 'all') params.set('show', q.show);
+      if (q.q) params.set('q', q.q);
+      params.set('sort', q.sort);
+      params.set('offset', String(q.offset));
+      params.set('limit', String(q.limit));
+      return get<MediaPage>(`/api/v1/libraries/${id}/media?${params}`, signal);
+    },
+    photoMonths: (id: Id, media: PhotoFilter = 'all', signal?: AbortSignal) =>
+      get<PhotoMonth[]>(`/api/v1/libraries/${id}/photos/months${media === 'all' ? '' : '?media=' + media}`, signal),
+    photoFolders: (id: Id, search = '', cursor?: string, media: PhotoFilter = 'all', signal?: AbortSignal) => {
+      const params = new URLSearchParams({ limit: '48' });
+      if (media !== 'all') params.set('media', media);
+      if (search) params.set('q', search);
+      if (cursor) params.set('cursor', cursor);
+      return get<PhotoFolderPage>(`/api/v1/libraries/${id}/photos/folders?${params}`, signal);
+    },
+    photos: (id: Id, q: { folder?: Id; month?: number; cursor?: string; limit?: number; media?: PhotoFilter } = {}, signal?: AbortSignal) => {
+      const params = new URLSearchParams();
+      if (q.media && q.media !== 'all') params.set('media', q.media);
+      if (q.cursor) params.set('cursor', q.cursor);
+      if (q.month) params.set('month', String(q.month));
+      if (q.folder) params.set('folder', String(q.folder));
+      if (q.limit) params.set('limit', String(q.limit));
+      return get<PhotoPage>(`/api/v1/libraries/${id}/photos?${params}`, signal);
+    },
     /** GET /api/v1/libraries/{id}/items?cursor=&limit=&sort=&filter= */
     libraryItems: (id: Id, q: ItemsQuery = {}, signal?: AbortSignal) => {
       const params = new URLSearchParams();

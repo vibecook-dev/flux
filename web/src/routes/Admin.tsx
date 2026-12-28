@@ -12,17 +12,17 @@ import { refreshFolders } from '../api/folder-list';
 import { refreshLibrary } from '../api/library-list';
 import { keys, useLibraries, useServer, useTailnet } from '../api/queries';
 import { invalidateQueries, setQueryData } from '../api/query';
-import { LIBRARY_KINDS, type Library, type LibraryKind, type ScanStatus } from '../api/types';
+import type { Library, LibraryKind, ScanStatus } from '../api/types';
+import { hasTimeline } from '../api/types';
 import { Link } from '../app/Link';
 import { Icon } from '../components/Icon';
 import styles from './Admin.module.css';
 import { OwnerDevices } from './OwnerDevices';
 import { UpdatePanel } from './UpdatePanel';
+import { KIND_CHOICES } from './setup-state';
 import { STATE_LABEL, applyScanProgress, lastScanLine, metadataNote, offlineNote, offlineRoots, scanCounters, stateLabel } from './admin-state';
 
-const KIND_LABEL: Record<LibraryKind, string> = { movies: 'Films', shows: 'Shows', mixed: 'Mixed', videos: 'Videos' };
-/** The add-library choices. `videos`: home videos and clips, one per file, by folder, never matched. */
-const KIND_CHOICE: Record<LibraryKind, string> = { movies: 'Films', shows: 'TV shows', mixed: 'Both', videos: 'Home videos & clips' };
+const KIND_LABEL: Record<LibraryKind, string> = { movies: 'Films', shows: 'Shows', mixed: 'Films & TV', videos: 'Videos', photos: 'Photos', photos_videos: 'Photos & Videos' };
 
 interface Rate {
   /** performance.now() and wall-clock time when the last progress event arrived. */
@@ -35,7 +35,9 @@ interface Rate {
 function ScanReadout({ lib, rate }: { lib: Library; rate: Rate | undefined }) {
   const s = lib.scan;
   if (s.state === 'scanning') {
-    const pct = s.files_seen > 0 ? Math.min(100, (s.files_probed / Math.max(1, s.files_seen)) * 100) : 0;
+    const pct = hasTimeline(lib.kind)
+      ? s.files_total ? Math.min(100, (s.files_seen / s.files_total) * 100) : 0
+      : s.files_seen > 0 ? Math.min(100, (s.files_probed / s.files_seen) * 100) : 0;
     // Elapsed as of the latest event (render stays pure; events arrive several times a second).
     const elapsed = s.started_at && rate ? Math.max(0, (rate.wall - s.started_at) / 1000) : 0;
     return (
@@ -132,7 +134,62 @@ function LibraryCard({
         </p>
       )}
       <ScanReadout lib={lib} rate={rate} />
+      {onScan && (lib.kind === 'photos' || lib.kind === 'videos') && (
+        <EnableTimelineButton lib={lib} from={lib.kind} scanning={scanning} />
+      )}
     </article>
+  );
+}
+
+function EnableTimelineButton({ lib, from, scanning }: { lib: Library; from: 'photos' | 'videos'; scanning: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const title = 'enable-timeline-' + lib.id;
+  const include = from === 'videos' ? 'photos' : 'home videos';
+  async function change() {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const updated = await api.enableTimeline(lib.id, { from });
+      ref.current?.close();
+      setQueryData<Library[]>(keys.libraries, (prev) => (prev ?? []).map((l) => l.id === lib.id ? updated : l));
+      invalidateQueries(keys.libraries);
+      invalidateQueries(keys.home);
+      refreshLibrary(lib.id);
+      refreshFolders(lib.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t change this library.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div>
+      <button type="button" className="btn btn-ghost btn-sm" disabled={scanning || busy}
+        onClick={() => { setError(undefined); ref.current?.showModal(); }}>
+        <Icon name="plus" /> Include {include}
+      </button>
+      <dialog ref={ref} className={styles.dialog} aria-labelledby={title} onCancel={(e) => { if (busy) e.preventDefault(); }}>
+        <div className={styles.form}>
+          <h2 id={title} className="display-m">Switch {lib.name} to Photos &amp; Videos?</h2>
+          <p>Include {include} from every folder in this library. Browse in Folders, Wall, Gallery or Timeline and filter by Photos or Videos.</p>
+          <p className={styles.offlineNote}>
+            Anyone who can browse this server can view the pictures and videos and download original photos, including embedded location data.
+          </p>
+          <p className={styles.formHint}>
+            <strong>This change is one-way.</strong> Your files and watch history stay in place. The scanner skips symbolic links.
+          </p>
+          {error && <p role="alert" className={styles.errorNote}>{error}</p>}
+          <div className={styles.formActions}>
+            <button type="button" className="btn" disabled={busy} onClick={() => ref.current?.close()}>Cancel</button>
+            <button type="button" className="btn btn-primary" disabled={busy || scanning} onClick={() => void change()}>
+              {busy ? 'Switching…' : 'Switch and scan'}
+            </button>
+          </div>
+        </div>
+      </dialog>
+    </div>
   );
 }
 
@@ -161,7 +218,9 @@ function AddLibraryDialog({ open, onClose }: { open: boolean; onClose: () => voi
       .createLibrary({ name: name.trim(), kind, roots: folders })
       .then(
         (lib) => {
-          setQueryData<Library[]>(keys.libraries, (prev) => [...(prev ?? []), lib]);
+          // A tiny scan may publish its last event before this response.
+          setQueryData<Library[]>(keys.libraries, (prev) => prev?.some((l) => l.id === lib.id) ? prev : [...(prev ?? []), lib]);
+          invalidateQueries(keys.libraries);
           setName('');
           setRoots(['']);
           onClose();
@@ -189,13 +248,14 @@ function AddLibraryDialog({ open, onClose }: { open: boolean; onClose: () => voi
         </label>
         <fieldset className={styles.kindPick}>
           <legend>What’s in it</legend>
-          {LIBRARY_KINDS.map((k) => (
+          {KIND_CHOICES.map(([k, label]) => (
             <label key={k}>
               <input type="radio" name="kind" checked={kind === k} onChange={() => setKind(k)} />
-              <span>{KIND_CHOICE[k]}</span>
+              <span>{label}</span>
             </label>
           ))}
         </fieldset>
+        {hasTimeline(kind) && <p>Anyone who can browse this server can view photos and download originals, including any embedded location data.</p>}
         <div className="field">
           <span>Folders on this server</span>
           {roots.map((r, i) => (
@@ -218,7 +278,11 @@ function AddLibraryDialog({ open, onClose }: { open: boolean; onClose: () => voi
             <Icon name="plus" /> Add another folder
           </button>
         </div>
-        <p className={styles.formHint}>flux reads only file headers while scanning; titles appear as soon as each file is read, before artwork arrives.</p>
+        <p className={styles.formHint}>{kind === 'photos_videos'
+          ? 'Folders, Wall, Gallery and Timeline support both photos and videos. Filter by either type.'
+          : kind === 'photos'
+          ? 'This library skips videos. Browse while flux checks camera dates.'
+          : 'flux reads only file headers while scanning. Titles appear as soon as each file is read, before artwork arrives.'}</p>
         {err && <p className={styles.errorNote}>{err}</p>}
         <div className={styles.formActions}>
           <button type="button" className="btn" onClick={onClose}>
@@ -392,7 +456,7 @@ export default function Admin() {
         {!libs.data && [0, 1, 2].map((i) => <div key={i} className={`skeleton ${styles.libSkeleton}`} />)}
         {libs.data?.length === 0 && (
           <div className={styles.empty}>
-            <p>No libraries yet. {admin ? 'Browse the server’s folders to add your films and shows.' : 'flux’s owner adds them.'}</p>
+            <p>No libraries yet. {admin ? 'Browse the server’s folders to add videos or photos.' : 'flux’s owner adds them.'}</p>
           </div>
         )}
       </div>

@@ -9,11 +9,12 @@ import { formatCount, formatRemaining } from '../api/format';
 import { prefetchItem, rememberSummaries, useHome } from '../api/queries';
 import type { SpaceId } from '../api/space-list';
 import type { CollectionInfo } from '../api/agent';
-import type { ItemSummary, Library } from '../api/types';
+import type { ItemSummary, Library, PhotoFilter } from '../api/types';
+import { hasTimeline, PHOTO_FILTERS } from '../api/types';
 import { Art } from '../components/Art';
 import { resultEdge } from '../components/card-utils';
 import { Icon } from '../components/Icon';
-import { SHOW_LABELS, SHOWS, SORT_LABELS, SORTS, type Show, type Sort } from '../lens/sections';
+import { MEDIA_SORTS, SHOW_LABELS, SHOWS, SORT_LABELS, SORTS, type Show, type Sort } from '../lens/sections';
 import { refreshGlass } from './glass-light';
 import styles from './Island.module.css';
 import { dismissActivity, setIslandReady, useLive, type Activity, type LiveRing } from './live';
@@ -27,6 +28,9 @@ export interface IslandProps {
   count: number | null;
   text: string;
   show: Show;
+  media?: PhotoFilter;
+  timeline?: boolean;
+  onMedia: (media: PhotoFilter) => void;
   sort: Sort;
   libraries: readonly Library[] | undefined;
   /** Collections (everyone's and yours): spaces too. */
@@ -160,12 +164,18 @@ export function Island(props: IslandProps) {
   );
 }
 
-function Rest({ spaceName, count, text, onOpenChange, onText, ring }: IslandProps & { ring: LiveRing | null }) {
+function Rest({ spaceName, count, text, media, onOpenChange, onText, ring }: IslandProps & { ring: LiveRing | null }) {
   return (
     <div className={styles.restRow}>
       <button type="button" className={styles.where} onClick={() => onOpenChange(true)} aria-haspopup="dialog" title="Spaces and search (/)">
         {MARK}
         <span className={styles.space}>{spaceName}</span>
+        {media && media !== 'all' && (
+          <span className={styles.activeMedia} aria-label={media === 'photos' ? 'Photos' : 'Videos'}>
+            <Icon name={media === 'photos' ? 'photo' : 'film'} />
+            <span>{media === 'photos' ? 'Photos' : 'Videos'}</span>
+          </span>
+        )}
         {count !== null && <span className={`${styles.count} mono`}>{formatCount(count)}</span>}
       </button>
       {text && (
@@ -195,6 +205,7 @@ function Rest({ spaceName, count, text, onOpenChange, onText, ring }: IslandProp
 
 function OpenPanel(props: IslandProps & { input: RefObject<HTMLInputElement | null>; listId: string }) {
   const { text, seed, onText, onOpenChange, input, listId, onOpenItem } = props;
+  const local = props.media !== undefined;
   const [value, setValue] = useState(seed ?? text);
   const [results, setResults] = useState<ItemSummary[]>([]);
   const [state, setState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
@@ -217,7 +228,7 @@ function OpenPanel(props: IslandProps & { input: RefObject<HTMLInputElement | nu
 
   const term = value.trim();
   useEffect(() => {
-    if (!term) return;
+    if (!term || local) return;
     const ctl = new AbortController();
     const t = setTimeout(() => {
       setState('loading');
@@ -240,7 +251,7 @@ function OpenPanel(props: IslandProps & { input: RefObject<HTMLInputElement | nu
       clearTimeout(t);
       ctl.abort();
     };
-  }, [term]);
+  }, [term, local]);
 
   const shown = useMemo(() => (term ? results.slice(0, 6) : []), [term, results]);
   // A search starting over drops the last one's results (they'd flash for the new words).
@@ -271,10 +282,10 @@ function OpenPanel(props: IslandProps & { input: RefObject<HTMLInputElement | nu
           id="island-search"
           type="search"
           value={value}
-          placeholder="Search titles, shows, people"
+          placeholder={local ? 'Filter photos and videos by name or year' : 'Search titles, shows, people'}
           autoComplete="off"
           spellCheck={false}
-          aria-label="Search your libraries"
+          aria-label={local ? 'Filter this library' : 'Search your libraries'}
           role="combobox"
           aria-expanded={shown.length > 0}
           aria-controls={listId}
@@ -303,7 +314,7 @@ function OpenPanel(props: IslandProps & { input: RefObject<HTMLInputElement | nu
         <kbd className="mono">esc</kbd>
       </div>
       <div className={styles.scroll}>
-        {term && !waiting ? (
+        {term && !waiting && !local ? (
           <Results {...props} term={term} shown={shown} state={state} sel={sel} setSel={setSel} listId={listId} />
         ) : (
           <Home {...props} />
@@ -354,10 +365,11 @@ function Chip({ on, label, n, onClick, dot }: { on: boolean; label: string; n?: 
   );
 }
 
-function Home({ spaceId, libraries, collections, show, sort, onSpace, onShow, onSort, onResume }: IslandProps) {
+function Home({ spaceId, libraries, collections, show, sort, media, timeline, onMedia, onSpace, onShow, onSort, onResume }: IslandProps) {
   const home = useHome();
   const conts = (home.data?.continue_watching ?? []).slice(0, 4);
-  const total = (libraries ?? []).filter((l) => l.kind !== 'videos').reduce((n, l) => n + l.item_count, 0);
+  const photos = libraries?.some((l) => l.id === spaceId && l.kind === 'photos');
+  const total = (libraries ?? []).filter((l) => l.kind !== 'videos' && !hasTimeline(l.kind)).reduce((n, l) => n + l.item_count, 0);
   return (
     <>
       {conts.length > 0 && (
@@ -402,22 +414,33 @@ function Home({ spaceId, libraries, collections, show, sort, onSpace, onShow, on
           </div>
         </section>
       )}
-      <section className={styles.sec}>
+      {media !== undefined && (
+        <section className={styles.sec}>
+          <h3>Media</h3>
+          <div className={styles.chips} role="group" aria-label="Media type">
+            {PHOTO_FILTERS.map((m) => (
+              <Chip key={m} on={media === m} label={m === 'all' ? 'All' : m === 'photos' ? 'Photos' : 'Videos'} onClick={() => onMedia(m)} />
+            ))}
+          </div>
+        </section>
+      )}
+      {!photos && <section className={styles.sec}>
         <h3>Show</h3>
-        <div className={styles.chips}>
+        <div className={styles.chips} role="group" aria-label="Show">
           {SHOWS.map((s) => (
-            <Chip key={s} on={show === s} label={SHOW_LABELS[s]} onClick={() => onShow(s)} />
+            <Chip key={s} on={(timeline ? 'all' : show) === s} label={SHOW_LABELS[s]} onClick={() => onShow(s)} />
           ))}
         </div>
-      </section>
-      <section className={styles.sec}>
+      </section>}
+      {!photos && <section className={styles.sec}>
         <h3>Sort</h3>
-        <div className={styles.chips}>
-          {SORTS.map((s) => (
-            <Chip key={s} on={sort === s} label={SORT_LABELS[s]} onClick={() => onSort(s)} />
+        <div className={styles.chips} role="group" aria-label="Sort">
+          {(media === undefined ? SORTS : MEDIA_SORTS).map((s) => (
+            <Chip key={s} on={(timeline ? '-year' : sort) === s} label={SORT_LABELS[s]} onClick={() => onSort(s)} />
           ))}
+          {timeline && <small className={styles.timelineHint}>Timeline shows newest first. Other sorts and Show filters open Wall.</small>}
         </div>
-      </section>
+      </section>}
     </>
   );
 }

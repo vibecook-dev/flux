@@ -8,6 +8,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { titleSortKey } from './format';
 import { getCollectionList, getLibraryLists, type LibraryList } from './library-list';
 import type { ItemSummary, Library, LibrarySort } from './types';
+import { hasTimeline } from './types';
 
 /** `all`, a library id, or a collection (`c3`). */
 export type SpaceId = 'all' | number | `c${number}`;
@@ -30,7 +31,7 @@ export interface SpaceSnapshot {
 
 /** Libraries that make up "All". */
 export function allLibraries(libraries: readonly Library[]): Library[] {
-  return libraries.filter((l) => l.kind !== 'videos');
+  return libraries.filter((l) => l.kind !== 'videos' && !hasTimeline(l.kind));
 }
 
 function compare(sort: LibrarySort): (a: ItemSummary, b: ItemSummary) => number {
@@ -119,7 +120,9 @@ function snapshotOf(lists: readonly LibraryList[], merge: ReturnType<typeof crea
 export function useSpaceList(space: SpaceId, sort: LibrarySort, libraries: readonly Library[] | undefined): SpaceSnapshot {
   const collection = collectionOf(space);
   const ids = useMemo(() => {
-    if (typeof space === 'number') return [space];
+    // A photo library has its own bounded timeline. Never start the
+    // video list's background sweep for it, even on a cold deep link.
+    if (typeof space === 'number') return libraries && !hasTimeline(libraries.find((l) => l.id === space)?.kind) ? [space] : [];
     if (space !== 'all') return [];
     return libraries ? allLibraries(libraries).map((l) => l.id) : [];
   }, [space, libraries]);

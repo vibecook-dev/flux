@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/flux-core",
     "crates/flux-probe",
+    "crates/flux-photo",
     "crates/flux-names",
     "crates/flux-catalog",
     "crates/flux-scan",
@@ -31,6 +32,7 @@ all = { level = "warn", priority = -1 }
 # Internal
 flux-core = { path = "crates/flux-core" }
 flux-probe = { path = "crates/flux-probe" }
+flux-photo = { path = "crates/flux-photo" }
 flux-names = { path = "crates/flux-names" }
 flux-catalog = { path = "crates/flux-catalog" }
 flux-scan = { path = "crates/flux-scan" }

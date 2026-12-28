@@ -40,6 +40,7 @@ pub mod fingerprint;
 mod fp_later;
 mod job;
 mod paths;
+mod photos;
 mod pool;
 mod process;
 mod resume;
@@ -155,10 +156,10 @@ pub enum ScanMode {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ScanSummary {
     pub library_id: Id,
-    /// Files the walk delivered (video and sidecar extensions, after the
+    /// Files the walk delivered (video and sidecar or photo extensions, after the
     /// hidden / NAS-litter / `.plexignore` filters).
     pub files_seen: u64,
-    /// Video files among them (what the catalog tracks).
+    /// Video or photo candidates among them.
     pub media_files: u64,
     /// Same `(dev, ino, size, mtime)` as the catalog: not opened, not written.
     pub unchanged: u64,

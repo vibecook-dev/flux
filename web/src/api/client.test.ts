@@ -143,6 +143,77 @@ describe('flux client against the mock server', () => {
     expect(again.state).toBe('scanning');
   });
 
+  it('opts existing home videos into a camera roll without changing the video ID', async () => {
+    const lib = db.createLibrary('Shared', 'videos', ['/m/Share']);
+    const [id] = db.addItems(lib.id, 1);
+    await expect(client.enableTimeline(lib.id, { from: 'photos' })).rejects.toMatchObject({ status: 400 });
+    const after = await client.enableTimeline(lib.id, { from: 'videos' });
+    expect(after.kind).toBe('photos_videos');
+    const clips = await client.photos(lib.id, { media: 'videos' });
+    expect(clips.photos[0].video?.item_id).toBe(id);
+    expect((await client.photos(lib.id, { media: 'photos' })).photos).toHaveLength(9);
+  });
+
+  it('keeps the top folder distinct from the whole camera library and composes sort with type filters', async () => {
+    const lib = db.createLibrary('Mixed', 'photos_videos', ['/m/Media']);
+    db.addItems(lib.id, 24);
+    lib.item_count = 240;
+    const query = { sort: '-duration', media: 'all', show: 'all', q: '', offset: 0, limit: 26 } as const;
+    const all = await client.media(lib.id, query);
+    expect(all.total).toBe(240);
+    expect(all.directory).toBeUndefined();
+    expect(all.items.filter((p) => p.video)).toHaveLength(24);
+    const top = await client.media(lib.id, { ...query, folder: '', media: 'photos' });
+    expect(top.items).toEqual([]);
+    expect(top.directory?.folders.map((f) => f.item_count)).toEqual([108,108]);
+    const folder = top.directory!.folders[1].folder;
+    const photos = await client.media(lib.id, { ...query, folder, media: 'photos', sort: '-title', offset: 100 });
+    expect(photos.items).toHaveLength(8);
+    expect(photos.items[0].name > photos.items[1].name).toBe(true);
+    expect(photos.directory?.parents[0].folder).toBe('');
+    const clips = await client.media(lib.id, { ...query, folder, media: 'videos', sort: 'colour', q: 'vid' });
+    expect(clips.items).toHaveLength(12);
+    expect(clips.items.every((p) => p.video)).toBe(true);
+    expect((await client.media(lib.id, { ...query, media: 'photos', show: 'progress' })).total).toBe(0);
+  });
+
+  it('filters one combined timeline across months, folders and cursor requests', async () => {
+    const root = '/Volumes/Media/Camera';
+    expect((await client.browse(root)).here?.kind).toBe('photos_videos');
+    const lib = db.createLibrary('Camera', 'photos_videos', [root]);
+    db.addItems(lib.id, 24);
+    lib.item_count = 240;
+    const all = await client.photos(lib.id);
+    expect(all.photos.some((p) => p.video)).toBe(true);
+    expect(all.photos.some((p) => !p.video)).toBe(true);
+    const months = await client.photoMonths(lib.id, 'videos');
+    expect(months.map((m) => m.count)).toEqual([12, 12]);
+    const folders = await client.photoFolders(lib.id, 'Trip 2', undefined, 'videos');
+    expect(folders.folders[0].cover.video).toBeDefined();
+    const page = await client.photos(lib.id, { media: 'videos', folder: folders.folders[0].id });
+    expect(page.photos).toHaveLength(12);
+    expect(page.photos.every((p) => p.video)).toBe(true);
+    const photos = await client.photos(lib.id, { media: 'photos' });
+    expect(photos.photos.every((p) => !p.video)).toBe(true);
+    const next = await client.photos(lib.id, { media: 'photos', cursor: photos.older! });
+    expect(next.photos.every((p) => !p.video)).toBe(true);
+  });
+
+  it('opens a date and walks the photo timeline without video items', async () => {
+    const root = '/Volumes/Media/Pictures';
+    expect((await client.browse(root)).here).toMatchObject({ kind: 'photos', photos: 600 });
+    const lib = db.createLibrary('Pictures', 'photos', [root]);
+    lib.item_count = 2400;
+    const months = await client.photoMonths(lib.id);
+    const page = await client.photos(lib.id, { month: months[1].month });
+    expect(page.photos).toHaveLength(96);
+    expect(page.photos[0].taken).toBe(20251128000000);
+    const newer = await client.photos(lib.id, { cursor: page.newer! });
+    expect((await client.photos(lib.id, { cursor: newer.newer! })).photos).toHaveLength(24);
+    expect(await client.photos(lib.id, { cursor: newer.older! })).toEqual(page);
+    expect((await client.libraryItems(lib.id)).items).toEqual([]);
+  });
+
   it('core v2: parent titles, availability, unwatched counts and root status', async () => {
     const [show] = await client.search('Severance');
     expect(show.parent_title).toBeNull();

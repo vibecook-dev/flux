@@ -32,7 +32,8 @@ fn gap_sql(gap: Gap) -> String {
                 AND (a.source IN ('provider', 'local', 'custom') OR a.pinned = 1))"
         )
     };
-    let works = "i.kind IN ('movie', 'show') AND i.parent_id IS NULL AND l.kind <> 'videos'";
+    let works =
+        "i.kind IN ('movie', 'show') AND i.parent_id IS NULL AND l.kind IN ('movies','shows','mixed')";
     match gap {
         Gap::Identity => format!(
             "{works} AND i.match_state IN ('unmatched', 'parsed')
@@ -48,7 +49,7 @@ fn gap_sql(gap: Gap) -> String {
               OR (i.kind = 'show' AND EXISTS (
                     SELECT 1 FROM item e WHERE e.kind = 'episode' AND e.state <> 'missing' AND e.title GLOB {PLACEHOLDER}
                       AND (e.parent_id = i.id OR e.parent_id IN (SELECT s.id FROM item s WHERE s.parent_id = i.id)))))
-             AND l.kind <> 'videos'"
+             AND l.kind IN ('movies','shows','mixed')"
         ),
         Gap::Offline => "i.state = 'unavailable'".to_string(),
     }
@@ -57,7 +58,7 @@ fn gap_sql(gap: Gap) -> String {
 /// Whether a gap applies to a library of `kind` (a videos library is never
 /// matched, so only `offline` does).
 fn applies(gap: Gap, kind: LibraryKind) -> bool {
-    kind != LibraryKind::Videos || gap == Gap::Offline
+    kind.matches_metadata() || gap == Gap::Offline
 }
 
 /// How many items of each library (or of `library`) lack each thing.
@@ -74,6 +75,28 @@ pub fn gaps(c: &Connection, library: Option<Id>) -> Result<Vec<LibraryGaps>> {
     let mut out = Vec::with_capacity(libs.len());
     for (id, name, kind) in libs {
         let kind = parse_library_kind(&kind)?;
+        if kind.has_timeline() {
+            // Count each timeline entry once, even for videos. For an offline
+            // root, sum direct folder counts without walking the timeline.
+            let offline: i64 = c
+                .prepare_cached(
+                    "SELECT COALESCE(SUM(f.n),0) FROM root r JOIN photo_folder f ON f.root_id=r.id
+                 WHERE r.library_id=? AND r.state='unavailable'",
+                )?
+                .query_row([id], |r| r.get(0))?;
+            out.push(LibraryGaps {
+                id,
+                name,
+                kind,
+                items: crate::photos::count(c, id)? as u64,
+                gaps: GapCounts {
+                    offline: Some(offline as u64),
+                    ..Default::default()
+                },
+                placeholder_episodes: None,
+            });
+            continue;
+        }
         let count = |sql: &str| -> Result<u64> {
             Ok(c.prepare_cached(&format!(
                 "SELECT count(*) FROM item i JOIN library l ON l.id = i.library_id

@@ -1,0 +1,578 @@
+.timeline {
+  position: fixed;
+  inset: calc(68px + env(safe-area-inset-top, 0px)) 0 0;
+  display: flex;
+  flex-direction: column;
+  --margin: max(14px, 2.2vw, env(safe-area-inset-left));
+}
+
+/* The combined library also has the regular lens bar. */
+[data-lens="timeline"] .timeline {
+  bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px var(--margin) 16px;
+}
+
+.filters {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 3px;
+  gap: 2px;
+  background: var(--surface-2);
+  border-radius: var(--pill);
+}
+.filters button {
+  flex: 1 0 auto;
+  border: 0;
+  cursor: pointer;
+  min-height: 34px;
+  padding: 0 16px;
+  font-size: 0.91rem;
+  font-weight: 520;
+  color: var(--text-2);
+  background: transparent;
+  border-radius: var(--pill);
+}
+.filters button:hover {
+  color: var(--text);
+}
+.filters button[aria-pressed='true'] {
+  color: var(--bg);
+  background: var(--text);
+}
+
+.month {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  margin-right: auto;
+  font-size: clamp(1.4rem, 3vw, 2.6rem);
+  line-height: 1.15;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+}
+
+.month span,
+.viewerBar span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.month svg {
+  flex-shrink: 0;
+  width: 0.66em;
+  height: 0.66em;
+  color: var(--text-2);
+  transform: rotate(90deg);
+}
+
+.month select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.month:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+
+:where(.timeline button, .viewerBar a) {
+  border: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.timeline button:disabled {
+  cursor: default;
+}
+
+.round,
+.pill,
+.retry {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--glass);
+  color: var(--text);
+  border: 1px solid var(--rim);
+  border-radius: var(--pill);
+  min-height: 40px;
+  padding: 0 16px;
+}
+
+.pill {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 500;
+}
+.pill svg,
+.search svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+.path {
+  display: flex;
+  align-items: baseline;
+  margin-right: auto;
+  gap: 10px;
+  min-width: 0;
+}
+.path span,
+.folder small,
+.folder b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.path span {
+  font-weight: 500;
+  font-size: clamp(1.05rem, 2.3vw, 2rem);
+  letter-spacing: -0.03em;
+}
+.path small {
+  font: 0.8rem var(--font-mono);
+  color: var(--text-2);
+}
+.search {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--pill);
+  border: 1px solid var(--rim);
+  background: var(--glass);
+  color: var(--text-2);
+  padding: 0 14px;
+  height: 40px;
+  width: min(100%, 320px);
+  min-width: 0;
+}
+.search:focus-within {
+  border-color: var(--focus);
+}
+.search input {
+  background: transparent;
+  outline: none;
+  color: var(--text);
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.folder {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 28% 7% 7%;
+  text-align: left;
+  line-height: 1.3;
+  color: white;
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.86));
+}
+.folder b {
+  font-size: clamp(0.85rem, 1.3vw, 1.13rem);
+  font-weight: 550;
+}
+.folder small {
+  opacity: 0.8;
+  margin-top: 4px;
+}
+.round {
+  width: 40px;
+  padding: 0;
+}
+.round svg {
+  width: 19px;
+}
+.pill:hover,
+.round:hover {
+  background: var(--surface-3);
+}
+
+.viewport {
+  flex: 1;
+  min-height: 0;
+  margin: 0 var(--margin);
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+}
+
+.grid {
+  position: relative;
+  contain: layout style;
+}
+
+.tile {
+  container-type: inline-size;
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-2);
+  padding: 0;
+  contain: strict;
+}
+
+.tile:focus-visible {
+  z-index: 2;
+  outline-offset: -3px;
+}
+.tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 200ms var(--ease);
+}
+
+.noFrame {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 8px;
+  background: linear-gradient(145deg, #415466, #1e293b);
+  color: white;
+}
+.noFrame span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+}
+.videoBadge,
+.clipPreview span {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: white;
+  background: rgb(0 0 0 / 62%);
+  border-radius: var(--pill);
+}
+.videoBadge {
+  top: 6px;
+  right: 6px;
+  font-size: 0.77rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  padding: 4px 9px 4px 6px;
+}
+.videoBadge svg,
+.clipPreview span svg {
+  fill: currentColor;
+  width: 1em;
+  height: 1em;
+}
+@container (max-width: 115px) {
+  .videoBadge {
+    top: 3px;
+    right: 3px;
+    font-size: 0.63rem;
+    padding: 3px 5px;
+  }
+  .noFrame span {
+    display: none;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .tile:hover img {
+    transform: scale(1.035);
+  }
+}
+
+.boundary {
+  position: absolute;
+  inset: auto 0 0;
+  font-weight: 500;
+  font-size: clamp(0.75rem, 1.2vw, 1.1rem);
+  line-height: 1.2;
+  padding: 24px 6% 7%;
+  text-align: left;
+  color: white;
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.8));
+}
+
+.missing,
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.missing {
+  font-size: 0.8rem;
+}
+.empty {
+  height: 60vh;
+  text-align: center;
+}
+.empty svg {
+  width: 40px;
+  height: 40px;
+  color: var(--text-3);
+}
+
+.retry,
+.details {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(24px, env(safe-area-inset-bottom));
+  background: var(--glass-solid);
+  box-shadow: var(--shadow-panel);
+  text-align: center;
+}
+
+.viewer {
+  position: fixed;
+  margin: 0;
+  padding: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  border: 0;
+  background: #060607;
+  color: #fff;
+  --glass-solid: rgb(20 20 25 / 0.9);
+  --focus: white;
+}
+.viewer::backdrop {
+  background: #060607;
+}
+
+.clipPreview {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(ellipse at center, #223041, #08090c);
+  cursor: pointer;
+  border: none;
+  touch-action: pinch-zoom;
+}
+.clipPreview img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.clipPreview span {
+  padding: 16px 24px;
+  gap: 10px;
+  font-size: 1.1rem;
+  font-weight: 520;
+}
+
+.preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  color: white;
+  background: transparent;
+  cursor: zoom-in;
+  /* An unzoomed preview handles horizontal swipes itself. A native
+     scroll fling can swallow the next tap on a viewer control. */
+  touch-action: pinch-zoom;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.previewError {
+  position: fixed;
+  top: calc(72px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90%;
+  padding: 8px 14px;
+  background: var(--glass-solid);
+  color: white;
+  font-size: 0.9rem;
+  border-radius: 14px;
+}
+
+.preview img {
+  user-select: none;
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.preview[data-zoom='true'] {
+  cursor: zoom-out;
+  touch-action: manipulation;
+  scrollbar-width: none;
+}
+.preview[data-zoom='true']:active {
+  cursor: grabbing;
+}
+.preview[data-zoom='true'] img {
+  margin: 0;
+  inset: 0 auto auto 0;
+  width: var(--zoom-width);
+  height: var(--zoom-height);
+  max-width: none;
+  max-height: none;
+}
+
+.viewerBar {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 1.05rem;
+  font-weight: 500;
+  padding: max(14px, env(safe-area-inset-top)) var(--margin) 38px;
+  background: linear-gradient(rgb(0 0 0 / 0.6), transparent);
+  pointer-events: none;
+}
+.viewerBar span {
+  margin-right: auto;
+}
+.viewerBar button,
+.viewerBar a,
+.prev,
+.next {
+  display: grid;
+  touch-action: manipulation;
+  flex-shrink: 0;
+  place-items: center;
+  color: white;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  padding: 0;
+  background: rgb(24 24 28 / 0.58);
+  backdrop-filter: blur(12px);
+  pointer-events: auto;
+}
+.viewerBar svg,
+.prev svg,
+.next svg {
+  width: 22px;
+  height: 22px;
+}
+.viewerBar [aria-pressed='true'] {
+  background: white;
+  color: #121216;
+}
+.prev,
+.next {
+  position: absolute;
+  top: calc(50% - 22px);
+}
+.prev {
+  left: var(--margin);
+}
+.next {
+  right: var(--margin);
+}
+.prev:disabled,
+.next:disabled {
+  visibility: hidden;
+}
+.details {
+  padding: 14px 24px;
+  border-radius: 16px;
+  width: max-content;
+  max-width: 90%;
+  font-size: 0.9rem;
+  color: #ddd;
+  pointer-events: none;
+}
+.details strong {
+  font-size: 1.1rem;
+  color: white;
+  font-weight: 500;
+}
+
+@media (max-width: 840px) {
+  .tools:has(.filters) {
+    flex-wrap: wrap;
+  }
+  .filters {
+    order: 5;
+    flex-basis: 100%;
+    justify-content: center;
+  }
+  .tools:has(.filters) .search {
+    flex: 1;
+  }
+  .tools:has(.filters) :is(.month, .path) {
+    flex: 1 1 0;
+  }
+}
+@media (max-width: 600px) {
+  .timeline {
+    --margin: max(8px, env(safe-area-inset-left));
+  }
+  .tools {
+    padding: 6px 14px 12px;
+    gap: 6px;
+  }
+  .month {
+    gap: 5px;
+  }
+  .pill span,
+  .path small {
+    display: none;
+  }
+  .pill {
+    padding: 0 10px;
+    font-size: 0.88rem;
+  }
+  .tile {
+    border-radius: 2px;
+  }
+  .viewerBar {
+    font-size: 0.94rem;
+    gap: 5px;
+  }
+  .prev,
+  .next {
+    top: auto;
+    bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  .details {
+    bottom: calc(74px + env(safe-area-inset-bottom));
+  }
+}

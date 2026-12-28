@@ -53,7 +53,20 @@ export function LensBar({ lenses, current, mini, accessory, onPick, onMore }: Le
     };
     place();
     const t = setTimeout(place, 640);
-    return () => clearTimeout(t);
+    // A phone rotation changes both the label visibility and padding.
+    // Measure again after the responsive width transition settles.
+    let resized: ReturnType<typeof setTimeout> | undefined;
+    const resize = () => {
+      clearTimeout(resized);
+      resized = setTimeout(place, 640);
+      place();
+    };
+    window.addEventListener('resize', resize);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(resized);
+      window.removeEventListener('resize', resize);
+    };
   }, [current, mini, lenses]);
 
   // The accessory is a DOM node the lens built; mount it into its glass slot.
@@ -83,7 +96,7 @@ export function LensBar({ lenses, current, mini, accessory, onPick, onMore }: Le
       <div ref={bar} className={`${styles.bar} glass`} role="tablist" aria-label="Lenses" data-mini={mini || undefined}>
         <span ref={drop} className={styles.drop} aria-hidden="true" />
         {lenses.map((l) => (
-          <button key={l.id} type="button" role="tab" className={styles.item} data-lens={l.id} aria-selected={l.id === current} title={l.name} onClick={() => onPick(l.id)}>
+          <button key={l.id} type="button" role="tab" className={styles.item} data-lens={l.id} aria-selected={l.id === current} aria-label={l.name} title={l.name} onClick={() => onPick(l.id)}>
             <Svg markup={l.icon} />
             <span className={styles.name}>{l.name}</span>
           </button>

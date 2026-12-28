@@ -353,7 +353,7 @@ fn after_edit<'a>(
     let rematch = changed
         .iter()
         .any(|(f, cleared)| *cleared || f.starts_with("ids.") || *f == "title" || *f == "year");
-    if rematch && library_kind != "videos" {
+    if rematch && crate::model::parse_library_kind(&library_kind)?.matches_metadata() {
         requeue_match(c, item, now, jobs)?;
     }
     Ok(())

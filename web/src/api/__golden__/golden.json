@@ -269,13 +269,33 @@
       "movies",
       "shows",
       "mixed",
-      "videos"
+      "videos",
+      "photos",
+      "photos_videos"
     ],
     "MatchState": [
       "unmatched",
       "parsed",
       "matched",
       "locked"
+    ],
+    "MediaShow": [
+      "all",
+      "unwatched",
+      "progress",
+      "new",
+      "4k",
+      "hdr"
+    ],
+    "MediaSort": [
+      "title",
+      "-title",
+      "-year",
+      "year",
+      "-added",
+      "-duration",
+      "duration",
+      "colour"
     ],
     "MetadataSource": [
       "none",
@@ -284,6 +304,11 @@
     ],
     "NamingScheme": [
       "standard"
+    ],
+    "PhotoFilter": [
+      "all",
+      "photos",
+      "videos"
     ],
     "PlaceKind": [
       "network",
@@ -857,11 +882,13 @@
         {
           "name": "Films",
           "path": "/Volumes/Media/Films",
+          "photos": 0,
           "videos": 412
         },
         {
           "name": "Archive",
           "path": "/Volumes/Media/Archive",
+          "photos": null,
           "videos": null
         }
       ],
@@ -870,6 +897,7 @@
         "films": 410,
         "kind": "mixed",
         "more": true,
+        "photos": 0,
         "taken_by": null,
         "videos": 600
       },
@@ -1101,6 +1129,9 @@
       "name": "Safari on iPad",
       "role": "owner",
       "this_device": true
+    },
+    "EnableTimeline": {
+      "from": "videos"
     },
     "ErrorBody": {
       "error": {
@@ -1722,6 +1753,77 @@
     "MarkWatched": {
       "watched": true
     },
+    "MediaPage": {
+      "colour_paused": true,
+      "colour_pending": 3,
+      "directory": {
+        "at": {
+          "folder": "3/Trips",
+          "name": "Trips"
+        },
+        "folders": [
+          {
+            "folder": "3/Trips/2024",
+            "item_count": 129,
+            "name": "2024"
+          }
+        ],
+        "parents": [
+          {
+            "folder": "",
+            "name": "Camera"
+          }
+        ]
+      },
+      "items": [
+        {
+          "added_at": 1709251200000,
+          "available": true,
+          "blurhash": "00H~tN",
+          "bytes": 4000000,
+          "format": "jpeg",
+          "from_exif": true,
+          "height": 4032,
+          "id": 12,
+          "metadata_pending": false,
+          "name": "IMG_0012.jpg",
+          "taken": 20240229235959,
+          "version": "1-a-b",
+          "width": 3024
+        },
+        {
+          "added_at": 1709251201000,
+          "available": true,
+          "badges": [
+            "1080p"
+          ],
+          "bytes": 4000000,
+          "format": "mov",
+          "from_exif": false,
+          "height": 1080,
+          "id": 13,
+          "metadata_pending": false,
+          "name": "Clip.mov",
+          "progress": {
+            "duration_ms": 2500,
+            "position_ms": 500,
+            "updated_at": 1709251240000,
+            "watched": false
+          },
+          "taken": 20240228235959,
+          "version": "1-c-d",
+          "video": {
+            "art_url": "/api/v1/art/96",
+            "duration_ms": 2500,
+            "from_container": true,
+            "item_id": 27
+          },
+          "width": 1920
+        }
+      ],
+      "offset": 0,
+      "total": 2
+    },
     "NameGuess": {
       "absolute_episode": 1,
       "air_date": null,
@@ -1860,6 +1962,72 @@
       ],
       "next": "c1",
       "total": 3
+    },
+    "PhotoFolderPage": {
+      "folders": [
+        {
+          "count": 129,
+          "cover": {
+            "available": true,
+            "bytes": 4000000,
+            "format": "jpeg",
+            "from_exif": true,
+            "height": 4032,
+            "id": 12,
+            "metadata_pending": false,
+            "name": "IMG_0012.jpg",
+            "taken": 20240229235959,
+            "version": "1-a-b",
+            "width": 3024
+          },
+          "id": 14,
+          "path": "Trips/2024"
+        }
+      ],
+      "next": "f.14",
+      "previous": null
+    },
+    "PhotoMonth": {
+      "count": 129,
+      "month": 202402
+    },
+    "PhotoPage": {
+      "newer": null,
+      "older": "o.20240228235959.13",
+      "photos": [
+        {
+          "available": true,
+          "bytes": 4000000,
+          "format": "jpeg",
+          "from_exif": true,
+          "height": 4032,
+          "id": 12,
+          "metadata_pending": false,
+          "name": "IMG_0012.jpg",
+          "taken": 20240229235959,
+          "version": "1-a-b",
+          "width": 3024
+        },
+        {
+          "available": true,
+          "bytes": 4000000,
+          "format": "mov",
+          "from_exif": false,
+          "height": 1080,
+          "id": 13,
+          "metadata_pending": false,
+          "name": "Clip.mov",
+          "taken": 20240228235959,
+          "version": "1-c-d",
+          "video": {
+            "art_url": "/api/v1/art/96",
+            "duration_ms": 2500,
+            "from_container": true,
+            "item_id": 27
+          },
+          "width": 1920
+        }
+      ]
     },
     "PlanOutput": {
       "changeset": {

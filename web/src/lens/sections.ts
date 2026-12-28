@@ -21,10 +21,12 @@ export const SHOW_LABELS: Record<Show, string> = {
 
 /** Sorts the island offers: the server's, plus colour (client-side, from the poster palettes). */
 export const SORTS = ['title', '-year', 'year', '-added', '-duration', 'duration', 'colour'] as const;
-export type Sort = (typeof SORTS)[number];
+export const MEDIA_SORTS = ['title', '-title', '-year', 'year', '-added', '-duration', 'duration', 'colour'] as const;
+export type Sort = (typeof MEDIA_SORTS)[number];
 
 export const SORT_LABELS: Record<Sort, string> = {
   title: 'Title',
+  '-title': 'Title Z–A',
   '-year': 'Newest',
   year: 'Oldest',
   '-added': 'Added',
@@ -39,7 +41,7 @@ export function serverSort(sort: Sort): LibrarySort {
 }
 
 export function parseSort(v: string | null): Sort {
-  return (SORTS as readonly string[]).includes(v ?? '') ? (v as Sort) : 'title';
+  return (MEDIA_SORTS as readonly string[]).includes(v ?? '') ? (v as Sort) : 'title';
 }
 
 export function parseShow(v: string | null): Show {
@@ -128,6 +130,7 @@ const MIN = 60 * 1000;
 /** The section a title belongs to under a sort; lenses that show sections use it. */
 export function sectionOf(item: ItemSummary, sort: Sort, now = Date.now()): string {
   switch (sort) {
+    case '-title':
     case 'title': {
       const c = titleSortKey(item.title).charAt(0).toUpperCase();
       return c >= 'A' && c <= 'Z' ? c : '#';

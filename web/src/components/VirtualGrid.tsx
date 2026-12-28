@@ -22,9 +22,11 @@ import {
   type Ref,
 } from 'react';
 import styles from './VirtualGrid.module.css';
+import { scrollAxis } from './scroll-axis';
 
 export interface VirtualGridHandle {
   scrollToIndex(index: number): void;
+  focusIndex(index: number): void;
 }
 
 export interface CellArgs {
@@ -48,6 +50,8 @@ export interface VirtualGridProps {
   /** Vertical space taken by sticky headers, for keyboard scrolling. */
   stickyOffset?: number;
   label: string;
+  /** Exclusive range in the result set, including overscan. */
+  onRange?: (first: number, end: number) => void;
   ref?: Ref<VirtualGridHandle>;
 }
 
@@ -71,11 +75,12 @@ export const VirtualGrid = memo(function VirtualGrid({
   captionHeight = 50,
   stickyOffset = 0,
   label,
+  onRange,
   ref,
 }: VirtualGridProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [range, setRange] = useState<[number, number]>([0, 6]);
+  const [range, setRange] = useState<[number, number, number]>([0, 6, 0]);
   const [fast, setFast] = useState(false);
   const [active, setActive] = useState(0);
   const focusPending = useRef(false);
@@ -83,6 +88,7 @@ export const VirtualGrid = memo(function VirtualGrid({
   const { gap, cols, cell } = layout(width || 1200, minCellWidth);
   const rowHeight = Math.round(cell * aspect + captionHeight + gap);
   const rows = Math.ceil(count / cols);
+  const contentHeight = rows * rowHeight;
 
   // Container width.
   useLayoutEffect(() => {
@@ -100,17 +106,19 @@ export const VirtualGrid = memo(function VirtualGrid({
     const el = rootRef.current;
     if (!el) return;
     const top = el.getBoundingClientRect().top + window.scrollY;
-    const y = window.scrollY - top;
+    const physical = window.scrollY - top;
+    const y = scrollAxis(contentHeight, window.innerHeight).logical(physical);
+    const shift = Math.round(y - physical);
     const first = Math.max(0, Math.floor(y / rowHeight) - OVERSCAN_ROWS);
     const last = Math.min(rows - 1, Math.ceil((y + window.innerHeight) / rowHeight) + OVERSCAN_ROWS);
-    setRange((prev) => (prev[0] === first && prev[1] === last ? prev : [first, last]));
+    setRange((prev) => (prev[0] === first && prev[1] === last && prev[2] === shift ? prev : [first, last, shift]));
     const now = performance.now();
     const m = measure.current;
     const speed = Math.abs(window.scrollY - m.lastY) / Math.max(1, now - m.lastT);
     m.lastY = window.scrollY;
     m.lastT = now;
     if (speed > FAST_PX_PER_MS) setFast(true);
-  }, [rowHeight, rows]);
+  }, [contentHeight, rowHeight, rows]);
 
   useEffect(() => {
     let raf = 0;
@@ -139,18 +147,27 @@ export const VirtualGrid = memo(function VirtualGrid({
     (row: number, align: 'nearest' | 'start' = 'nearest') => {
       const el = rootRef.current;
       if (!el) return;
-      const top = el.getBoundingClientRect().top + window.scrollY + row * rowHeight;
-      const viewTop = window.scrollY + stickyOffset;
-      const viewBottom = window.scrollY + window.innerHeight;
-      if (align === 'start' || top < viewTop) window.scrollTo({ top: top - stickyOffset - 8 });
-      else if (top + rowHeight > viewBottom) window.scrollTo({ top: top + rowHeight - window.innerHeight + 8 });
+      const gridTop = el.getBoundingClientRect().top + window.scrollY;
+      const axis = scrollAxis(contentHeight, window.innerHeight);
+      const y = axis.logical(window.scrollY - gridTop);
+      const top = row * rowHeight;
+      if (align === 'start' || top < y + stickyOffset) window.scrollTo({ top: gridTop + axis.physical(top - stickyOffset - 8) });
+      else if (top + rowHeight > y + window.innerHeight) window.scrollTo({ top: gridTop + axis.physical(top + rowHeight - window.innerHeight + 8) });
     },
-    [rowHeight, stickyOffset],
+    [rowHeight, stickyOffset, contentHeight],
   );
 
   useImperativeHandle(
     ref,
     () => ({
+      focusIndex(index: number) {
+        const i = Math.max(0, Math.min(count - 1, index));
+        scrollRowIntoView(Math.floor(i / cols));
+        const target = rootRef.current?.querySelector<HTMLElement>(`[data-index="${i}"]`);
+        focusPending.current = !target;
+        setActive(i);
+        target?.focus({ preventScroll: true });
+      },
       scrollToIndex(index: number) {
         const i = Math.max(0, Math.min(count - 1, index));
         setActive(i);
@@ -212,7 +229,10 @@ export const VirtualGrid = memo(function VirtualGrid({
     }
   });
 
-  const [first, last] = range;
+  const [first, last, shift] = range;
+  useEffect(() => {
+    if (last >= first) onRange?.(first * cols, Math.min(count, (last + 1) * cols));
+  }, [cols, count, first, last, onRange]);
   const activeRow = Math.floor(active / cols);
   // Keep one cell tabbable even when the active one has scrolled out of the DOM.
   const tabbable = activeRow >= first && activeRow <= last ? active : first * cols;
@@ -242,7 +262,7 @@ export const VirtualGrid = memo(function VirtualGrid({
         aria-rowindex={r + 1}
         key={r}
         className={styles.row}
-        style={{ transform: `translateY(${r * rowHeight}px)`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, columnGap: gap }}
+        style={{ transform: `translateY(${r * rowHeight - shift}px)`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, columnGap: gap }}
       >
         {cells}
       </div>,
@@ -257,7 +277,7 @@ export const VirtualGrid = memo(function VirtualGrid({
       aria-rowcount={rows}
       aria-colcount={cols}
       className={styles.grid}
-      style={{ height: rows * rowHeight }}
+      style={{ height: scrollAxis(contentHeight, 0).height }}
     >
       {width > 0 && rowEls}
     </div>

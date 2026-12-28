@@ -34,6 +34,16 @@
                 "const": "videos",
                 "description": "Home videos, clips and anything else that is neither a film nor a series (Plex's \"Other Videos\"): every file is its own item, titled after the file and browsed by folder. Nothing is grouped (no shows, versions or extras; only a true multi-part stack is one item) and nothing is matched against a metadata source.",
                 "type": "string"
+              },
+              {
+                "const": "photos",
+                "description": "Still images. Kept in their own timeline, outside the video item graph.",
+                "type": "string"
+              },
+              {
+                "const": "photos_videos",
+                "description": "One camera roll of photos and home videos. Each clip retains its normal video item for playback and gets one timeline entry.",
+                "type": "string"
               }
             ]
           },

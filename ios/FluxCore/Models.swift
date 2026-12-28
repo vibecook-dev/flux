@@ -28,6 +28,8 @@ struct Library: Decodable, Identifiable, Hashable, Sendable {
     let itemCount: Int
     let roots: [RootStatus]
     let scan: ScanStatus
+    var hasTimeline: Bool { kind == "photos" || kind == "photos_videos" }
+    var combinesMedia: Bool { kind == "photos_videos" }
 }
 
 struct RootStatus: Decodable, Hashable, Sendable {
@@ -61,6 +63,128 @@ struct ItemPage: Decodable, Hashable, Sendable {
     let items: [MediaItem]
     let next: String?
     let total: Int?
+}
+
+enum PhotoFilter: String, CaseIterable, Sendable {
+    case all, photos, videos
+    var parameter: String? { self == .all ? nil : rawValue }
+}
+
+struct TimelineVideo: Decodable, Hashable, Identifiable, Sendable {
+    let itemId: Int64
+    let durationMs: Int64?
+    let artUrl: String?
+    let fromContainer: Bool
+    var id: Int64 { itemId }
+}
+
+struct Photo: Decodable, Identifiable, Hashable, Sendable {
+    let video: TimelineVideo?
+    let id: Int64
+    let name: String
+    let taken: Int64
+    let fromExif: Bool
+    let metadataPending: Bool
+    let width: Int
+    let height: Int
+    let bytes: Int64
+    let format: String
+    let available: Bool
+    let version: String
+
+    // Camera time is a wall clock, not an instant in the viewer's time zone.
+    var month: Int { Int(taken / 100_000_000) }
+    var dateLabel: String {
+        PhotoMonth.label(taken, includeTime: true)
+    }
+
+    var fileDetails: String {
+        var parts = [format.uppercased()]
+        if width > 0 && height > 0 { parts.append("\(width) × \(height)") }
+        parts.append(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+        return parts.joined(separator: " · ")
+    }
+}
+
+struct PhotoMonth: Decodable, Identifiable, Hashable, Sendable {
+    let month: Int
+    let count: Int
+    var id: Int { month }
+    var label: String { Self.label(Int64(month) * 100_000_000 + 1_000_000, includeTime: false) }
+
+    static func label(_ stamp: Int64, includeTime: Bool) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let parts = DateComponents(year: Int(stamp / 10_000_000_000), month: Int(stamp / 100_000_000 % 100),
+                                   day: Int(stamp / 1_000_000 % 100), hour: Int(stamp / 10_000 % 100),
+                                   minute: Int(stamp / 100 % 100), second: Int(stamp % 100))
+        guard let date = calendar.date(from: parts) else { return "" }
+        let style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.wide).year()
+        return date.formatted(includeTime ? style.day().hour().minute() : style)
+    }
+}
+
+struct PhotoFolder: Identifiable, Decodable, Hashable, Sendable {
+    let id: Int64
+    let path: String
+    let count: Int
+    let cover: Photo
+    var name: String { path.split(separator: "/").last.map(String.init) ?? path }
+}
+
+struct PhotoFolderPage: Decodable, Sendable {
+    let folders: [PhotoFolder]
+    let previous: String?
+    let next: String?
+}
+
+struct PhotoPage: Decodable, Hashable, Sendable {
+    let photos: [Photo]
+    let older: String?
+    let newer: String?
+}
+
+enum CameraSort: String, CaseIterable, Sendable {
+    case title, titleDescending = "-title", newest = "-year", oldest = "year"
+    case added = "-added", longest = "-duration", shortest = "duration", colour
+}
+
+enum CameraShow: String, CaseIterable, Sendable {
+    case all, unwatched, progress, new, uhd = "4k", hdr
+}
+
+struct CameraQuery: Hashable, Sendable {
+    /// nil means the whole library. An empty token selects its top folder.
+    var folder: String?
+    var sort: CameraSort = .title
+    var show: CameraShow = .all
+    var search = ""
+}
+
+struct CameraDirectory: Decodable, Sendable {
+    let at: FolderRef
+    let parents: [FolderRef]
+    let folders: [FolderEntry]
+}
+
+struct CameraPage: Decodable, Sendable {
+    let items: [Photo]
+    let offset: Int
+    let total: Int
+    let directory: CameraDirectory?
+    let colourPending: Int?
+    let colourPaused: Bool?
+
+    static let pageSize = 96
+
+    /// Window navigation and the viewer can follow exactly the same order.
+    /// Only the sorted browser uses numeric offsets. Timeline cursors remain
+    /// opaque and never cross into this endpoint.
+    var windowPage: PhotoPage {
+        let next = offset + items.count
+        return PhotoPage(photos: items, older: !items.isEmpty && next < total ? String(next) : nil,
+                         newer: offset > 0 ? String(max(0, offset - Self.pageSize)) : nil)
+    }
 }
 
 struct FolderPage: Decodable, Hashable, Sendable {

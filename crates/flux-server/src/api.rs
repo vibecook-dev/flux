@@ -11,9 +11,10 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use flux_catalog::read;
 use flux_core::api::{
-    Addresses, BrowseParams, BrowseResult, ClaimOwner, ClaimedOwner, CreateLibrary, DeviceInfo, FolderPage,
-    FolderParams, Home, Id, ItemDetail, ItemSummary, ItemsParams, Library, MarkWatched, OwnerLink, Page,
-    Role, ScanStatus, ServerInfo, TailnetConnect, TailnetInfo, UpdateInfo, UpdateSettings,
+    Addresses, BrowseParams, BrowseResult, ClaimOwner, ClaimedOwner, CreateLibrary, DeviceInfo,
+    EnableTimeline, FolderPage, FolderParams, Home, Id, ItemDetail, ItemSummary, ItemsParams, Library,
+    MarkWatched, OwnerLink, Page, Role, ScanStatus, ServerInfo, TailnetConnect, TailnetInfo, UpdateInfo,
+    UpdateSettings,
 };
 use serde::Deserialize;
 
@@ -21,7 +22,7 @@ use crate::config::{tailnet_choice_path, tailnet_https_path, tailnet_https_word,
 use crate::error::{ApiError, ApiResult};
 use crate::scan::{Priority, ScanMode};
 use crate::state::{AppState, Caller};
-use crate::{agent, art, events, guard, media, play, web};
+use crate::{agent, art, events, guard, media, photos, play, web};
 
 /// The whole HTTP surface, behind the cross-site guard (`guard`: Host
 /// allowlist, `X-Flux-Request` on unsafe `/api/` calls), which also covers
@@ -43,9 +44,15 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/api/v1/owner/claim", post(claim_owner))
         .route("/api/v1/libraries", get(list_libraries).post(create_library))
         .route("/api/v1/libraries/{id}/scan", post(scan_library))
+        .route("/api/v1/libraries/{id}/photos-videos", post(enable_timeline))
         .route("/api/v1/libraries/{id}/items", get(library_items))
         .route("/api/v1/collections/{id}/items", get(collection_items))
         .route("/api/v1/libraries/{id}/folders", get(library_folders))
+        .route("/api/v1/libraries/{id}/media", get(photos::browse))
+        .route("/api/v1/libraries/{id}/photos", get(photos::page))
+        .route("/api/v1/libraries/{id}/photos/folders", get(photos::folders))
+        .route("/api/v1/libraries/{id}/photos/months", get(photos::months))
+        .route("/api/v1/photos/{id}/{size}", get(photos::image))
         .route("/api/v1/home", get(home))
         .route("/api/v1/items/{id}", get(item))
         .route("/api/v1/items/{id}/children", get(children))
@@ -525,6 +532,30 @@ async fn create_library(
     crate::roots::check_new_roots(&st.catalog, &req.roots).await?;
     let lib = st.catalog.writer().create_library(req).await?;
     let _ = start_scan(&st, lib.id, Priority::Interactive);
+    Ok(Json(with_live_status(&st, lib)))
+}
+
+/// Explicit owner/admin opt-in. Never infer a kind change on startup or
+/// because images appeared next to an existing video.
+async fn enable_timeline(
+    State(st): State<Arc<AppState>>,
+    caller: Caller,
+    id: Result<UrlPath<Id>, axum::extract::rejection::PathRejection>,
+    body: Result<Json<EnableTimeline>, JsonRejection>,
+) -> ApiResult<Json<Library>> {
+    caller.require_admin()?;
+    let id = id_of(id)?;
+    let Json(change) = body?;
+    let _hold = st.scanner.hold_watch(id);
+    if st
+        .scanner
+        .status(id)
+        .is_some_and(|s| s.state == flux_core::api::ScanState::Scanning)
+    {
+        return Err(ApiError::conflict("Wait for this library to finish scanning."));
+    }
+    let lib = st.catalog.writer().enable_timeline(id, change.from).await?;
+    let _ = start_scan(&st, id, Priority::Interactive);
     Ok(Json(with_live_status(&st, lib)))
 }
 

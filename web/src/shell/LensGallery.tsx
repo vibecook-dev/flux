@@ -20,6 +20,8 @@ import type { Insets, LensDef } from '../lens/types';
 import styles from './LensGallery.module.css';
 
 export interface LensGalleryProps {
+  /** Camera views use fixed, window-aware renderers. */
+  fixed?: boolean;
   lenses: readonly LensDef[];
   current: string;
   pins: readonly string[];
@@ -83,7 +85,7 @@ export function LensGallery(props: LensGalleryProps) {
   const startIndex = Math.max(0, lenses.findIndex((l) => l.id === current));
   const [centred, setCentred] = useState(startIndex);
   const [leaving, setLeaving] = useState(false);
-  const count = lenses.length + 1;
+  const count = lenses.length + (props.fixed ? 0 : 1);
 
   // ── geometry: previews render at full window size, scaled into their card ──
   const fit = useCallback(() => {
@@ -177,7 +179,7 @@ export function LensGallery(props: LensGalleryProps) {
       }
     }
     lenses.forEach((def, i) => {
-      if (!want.has(def.id) || minis.current.has(def.id) || def.id === 'folders') return;
+      if (!want.has(def.id) || minis.current.has(def.id) || def.id === 'folders' || (def.id === 'timeline' && def.author === 'flux')) return;
       const screen = cards.current[i]?.querySelector<HTMLElement>('[data-screen]');
       if (!screen) return;
       const slot: Slot = { mini: null, dead: false };
@@ -288,7 +290,7 @@ export function LensGallery(props: LensGalleryProps) {
       <div className={styles.back} onClick={onClose} aria-hidden="true" />
       <header className={styles.head}>
         <h2 className="display-l">Lenses</h2>
-        <p>The same library, seen another way. Pinned lenses sit in the bar.</p>
+        <p>{props.fixed ? 'Choose how to browse your photos and videos.' : 'The same library, seen another way. Pinned lenses sit in the bar.'}</p>
       </header>
       <button type="button" className={`${styles.close} glass glass-btn`} onClick={onClose} aria-label="Close lenses" title="Close (esc)">
         <Icon name="close" />
@@ -307,13 +309,13 @@ export function LensGallery(props: LensGalleryProps) {
           >
             <button type="button" className={styles.view} data-view onClick={() => (i === centred ? choose(l.id) : center(i))} aria-label={i === centred ? `Use ${l.name}` : `Show ${l.name}`}>
               <div className={styles.screen} data-screen aria-hidden="true" />
-              {l.id === 'folders' && <span className={styles.still} aria-hidden="true" dangerouslySetInnerHTML={{ __html: l.icon }} />}
+              {(l.id === 'folders' || (l.id === 'timeline' && l.author === 'flux')) && <span className={styles.still} aria-hidden="true" dangerouslySetInnerHTML={{ __html: l.icon }} />}
               {l.id === current && <span className={`${styles.badge} mono`}>Now</span>}
             </button>
             <Meta
               def={l}
               pinned={pins.includes(l.id)}
-              onPin={onPin}
+              onPin={props.fixed ? undefined : onPin}
               onRemove={() => {
                 onPin(l.id, false);
                 if (l.author === 'server') {
@@ -329,7 +331,7 @@ export function LensGallery(props: LensGalleryProps) {
             />
           </article>
         ))}
-        <article
+        {!props.fixed && <article
           ref={(n) => {
             cards.current[lenses.length] = n;
           }}
@@ -356,7 +358,7 @@ export function LensGallery(props: LensGalleryProps) {
             </div>
             <p>A lens is a small JSON file: layout code, a little CSS and an item template. Lenses you keep stay on this device and pin like any other.</p>
           </div>
-        </article>
+        </article>}
       </div>
       <p className={`${styles.foot} mono`}>← → browse · ↵ choose · esc close</p>
     </div>
@@ -372,7 +374,7 @@ function scaleScreen(screen: HTMLElement, view: HTMLElement): void {
   screen.style.transform = `translateY(${dy.toFixed(1)}px) scale(${k})`;
 }
 
-function Meta({ def, pinned, onPin, onRemove }: { def: LensDef; pinned: boolean; onPin: (id: string, on: boolean) => void; onRemove: () => void }) {
+function Meta({ def, pinned, onPin, onRemove }: { def: LensDef; pinned: boolean; onPin?: (id: string, on: boolean) => void; onRemove: () => void }) {
   const [confirm, setConfirm] = useState(false);
   return (
     <div className={styles.meta}>
@@ -385,10 +387,10 @@ function Meta({ def, pinned, onPin, onRemove }: { def: LensDef; pinned: boolean;
       </div>
       <p>{def.blurb}</p>
       <div className={styles.actions}>
-        <button type="button" className={styles.pin} aria-pressed={pinned} onClick={() => onPin(def.id, !pinned)}>
+        {onPin && <button type="button" className={styles.pin} aria-pressed={pinned} onClick={() => onPin(def.id, !pinned)}>
           <Icon name={pinned ? 'check' : 'plus'} />
           {pinned ? 'In the bar' : 'Add to the bar'}
-        </button>
+        </button>}
         {(def.author === 'you' || def.author === 'server') &&
           (confirm ? (
             <span className={styles.confirm}>

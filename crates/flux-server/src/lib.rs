@@ -29,6 +29,7 @@ mod lru;
 pub mod media;
 pub mod metadata;
 pub mod net;
+mod photos;
 pub mod play;
 pub mod roots;
 pub mod scan;

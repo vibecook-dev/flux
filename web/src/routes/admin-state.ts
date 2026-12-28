@@ -5,9 +5,10 @@
  * the event bookkeeping can be checked without a browser.
  */
 import type { Library, LibraryKind, MetadataSource, ScanStatus } from '../api/types';
+import { hasTimeline } from '../api/types';
 
 export const STATE_LABEL: Record<ScanStatus['state'], string> = {
-  idle: 'Not scanned yet',
+  idle: 'Ready',
   scanning: 'Scanning',
   watching: 'Watching for changes',
   unavailable: 'Partly offline',
@@ -24,6 +25,7 @@ export function offlineRoots(libs: Library[], live: Map<string, boolean>): Set<s
 /** "Offline" when none of a library's folders answer, "Partly offline" when some don't. */
 export function stateLabel(lib: Library, offline: Set<string>): string {
   if (lib.scan.state === 'unavailable' && lib.roots.length > 0 && lib.roots.every((r) => offline.has(r.path))) return 'Offline';
+  if (lib.scan.state === 'idle' && lib.scan.finished_at === null && !lib.item_count) return 'Not scanned yet';
   return STATE_LABEL[lib.scan.state];
 }
 
@@ -48,7 +50,7 @@ export function metadataNote(source: MetadataSource): string | null {
   return 'Titles, years and posters come from the file names and the videos themselves: flux has no TMDB key to look them up. To match them, set TMDB_READ_TOKEN (or TMDB_API_KEY) in flux-server’s environment and restart it.';
 }
 
-const TITLES: Record<LibraryKind, [one: string, many: string]> = { movies: ['film', 'films'], shows: ['show', 'shows'], mixed: ['title', 'titles'], videos: ['video', 'videos'] };
+const TITLES: Record<LibraryKind, [one: string, many: string]> = { movies: ['film', 'films'], shows: ['show', 'shows'], mixed: ['title', 'titles'], videos: ['video', 'videos'], photos: ['photo', 'photos'], photos_videos: ['item', 'items'] };
 
 /** "300 shows", "1 film". */
 function titles(kind: LibraryKind, n: number, count: (n: number) => string): string {
@@ -73,6 +75,13 @@ export function isFirstScan(scan: ScanStatus): boolean {
  */
 export function scanCounters(lib: Library, count: (n: number) => string): [label: string, value: string][] {
   const s = lib.scan;
+  if (hasTimeline(lib.kind)) {
+    return [
+      ['Files found', count(s.files_total ?? Math.max(s.items_added, s.files_seen))],
+      ['Files checked', count(s.files_seen)],
+      ['Headers read', count(s.files_probed)],
+    ];
+  }
   const many = TITLES[lib.kind][1];
   // `files_seen` counts files whose fate is decided; a file being read is found too.
   const found = Math.max(s.files_seen, s.files_probed);
@@ -91,6 +100,10 @@ export function lastScanLine(lib: Library, ago: (ms: number) => string, count: (
   const took = scan.started_at ? ` in ${((scan.finished_at - scan.started_at) / 1000).toFixed(1)} s` : '';
   const head = `Last scan ${ago(scan.finished_at)}${took}`;
   const nFiles = (n: number) => `${count(n)} ${n === 1 ? 'file' : 'files'}`;
+  if (hasTimeline(lib.kind)) {
+    const read = scan.files_probed > 0 ? `${count(scan.files_probed)} read` : 'no files opened';
+    return `${head} · ${nFiles(scan.files_seen)} checked, ${read} · ${titles(lib.kind, lib.item_count, count)}`;
+  }
   if (isFirstScan(scan)) return `${head} · ${nFiles(scan.files_seen)} read · ${titles(lib.kind, lib.item_count, count)} added`;
   const files = scan.files_probed > 0 ? `${nFiles(scan.files_seen)} checked, ${count(scan.files_probed)} read` : `${nFiles(scan.files_seen)} checked`;
   const changes = (

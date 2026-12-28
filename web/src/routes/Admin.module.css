@@ -260,6 +260,8 @@
 
 .form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 18px;
   padding: 26px;
 }
@@ -320,11 +322,12 @@
 
 .formHint {
   font-size: 0.84rem;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .formActions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
 }

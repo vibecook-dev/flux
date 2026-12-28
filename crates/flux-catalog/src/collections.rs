@@ -109,7 +109,7 @@ pub fn rule_sql(rule: &CollectionRule, hide: &[String]) -> (String, Vec<Sql>) {
         serde_json::to_string(hide).unwrap_or_else(|_| "[]".into()),
     ));
     if rule.libraries.is_empty() {
-        wh.push("i.library_id IN (SELECT id FROM library WHERE kind <> 'videos')".into());
+        wh.push("i.library_id IN (SELECT id FROM library WHERE kind IN ('movies','shows','mixed'))".into());
     } else {
         let libs = arg(Sql::Text(
             serde_json::to_string(&rule.libraries).unwrap_or_default(),

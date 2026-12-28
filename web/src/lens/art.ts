@@ -94,7 +94,7 @@ export function artElement(item: ItemSummary, o: ArtOptions): HTMLDivElement {
       const w = el('span', styles.watched, { 'aria-hidden': 'true', title: 'Watched' });
       w.innerHTML = CHECK;
       a.append(w);
-    } else if (isNew(item)) {
+    } else if (!('media' in item) && isNew(item)) {
       a.append(el('span', styles.newDot, { 'aria-hidden': 'true', title: 'New' }));
     }
     if (!item.available) {
@@ -139,6 +139,7 @@ export function resizeArt(a: HTMLElement, width: number): void {
 /** "Metropolis, 1927, watched" for screen readers. */
 export function artLabel(item: ItemSummary): string {
   const parts = [item.parent_title && item.kind !== 'show' ? `${item.parent_title}: ${item.title}` : item.title];
+  if ('media' in item) parts.unshift(item.id < 0 ? 'Photo' : 'Video');
   if (item.year) parts.push(String(item.year));
   if (isWatchedItem(item)) parts.push('watched');
   else if (progressFraction(item) !== null) parts.push('in progress');

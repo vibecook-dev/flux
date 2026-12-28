@@ -13,7 +13,7 @@ import { MOCK } from '../config';
 import styles from './Corner.module.css';
 import { refreshGlass } from './glass-light';
 
-export function Corner({ onLenses }: { onLenses: () => void }) {
+export function Corner({ onLenses }: { onLenses?: () => void }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -115,7 +115,7 @@ export function Corner({ onLenses }: { onLenses: () => void }) {
             {tailnet.data ? (connected ? 'On' : 'Off') : ''}
           </span>
         </Link>
-        <button
+        {onLenses && <button
           type="button"
           role="menuitem"
           className={styles.item}
@@ -127,7 +127,7 @@ export function Corner({ onLenses }: { onLenses: () => void }) {
           <Icon name="sparkle" />
           <span>Lenses</span>
           <span className={styles.meta}>\</span>
-        </button>
+        </button>}
         {update.ready && (
           <button type="button" role="menuitem" className={styles.item} onClick={() => reloadNow()}>
             <Icon name="refresh" />

@@ -35,6 +35,9 @@ export interface LensEnv {
 }
 
 export interface LensContext {
+  /** Mixed libraries expose only the current slice. A Wall can ask for
+   * rows anywhere in the result without expanding a million placeholders. */
+  readonly window?: LensWindow;
   /** Searched, filtered and sorted by the shell. Grows while a library is still loading. */
   readonly items: readonly ItemSummary[];
   /** Titles in the space; more than `items.length` while pages are still arriving. */
@@ -56,6 +59,12 @@ export interface LensContext {
   sectionOf(item: ItemSummary): string;
   /** Hover or focus intent: warm the detail page's data. */
   intent(item: ItemSummary): void;
+}
+
+export interface LensWindow {
+  offset: number;
+  anchor(focus: Id | null): Id | null;
+  visit(first: number, end: number): void;
 }
 
 /** A point on screen (client px). */
@@ -135,6 +144,6 @@ export interface LensDef {
   /** For a server lens: kept for everyone, not just you. */
   everyone?: boolean;
   /** Library kinds it suits; the lens bar hides it elsewhere. Default: all but `videos`. */
-  kinds?: readonly ('movies' | 'shows' | 'mixed' | 'videos' | 'all')[];
+  kinds?: readonly ('movies' | 'shows' | 'mixed' | 'videos' | 'photos_videos' | 'all')[];
   load(): Promise<LensModule>;
 }

@@ -222,6 +222,7 @@ pub(crate) fn parse(ctx: &mut Ctx<'_>) -> PResult<Parsed> {
             b"mvhd" => {
                 let b = read_body(ctx, &c, 4096)?;
                 if let Some((ts, d)) = mvhd(b) {
+                    r.creation_time_s = creation_time(b);
                     movie_timescale = ts;
                     movie_duration = d;
                 }
@@ -483,6 +484,39 @@ fn last_moof_from_mfra(ctx: &Ctx<'_>, tail: &[u8], tail_off: u64) -> PResult<Opt
         }
     }
     Ok(last)
+}
+
+/// The movie header uses the QuickTime epoch (1904-01-01 UTC). Read
+/// the bytes already in hand. Discard unset sentinel values and dates
+/// outside a plausible camera range, including wrong-epoch timestamps.
+fn creation_time(b: &[u8]) -> Option<i64> {
+    let mut rd = Rd::new(b);
+    let version = rd.u8()?;
+    rd.skip(3)?;
+    let raw = match version {
+        0 => u64::from(rd.be32()?),
+        1 => rd.be64()?,
+        _ => return None,
+    };
+    if raw == u64::from(u32::MAX) {
+        return None;
+    }
+    let unix = i64::try_from(raw).ok()?.checked_sub(2_082_844_800)?;
+    (1..4_102_444_800).contains(&unix).then_some(unix)
+}
+
+#[test]
+fn camera_movie_dates_use_the_quicktime_epoch_and_allow_an_unset_clock() {
+    let date = 2_082_844_800u32 + 1_706_745_600;
+    let mut header = vec![0; 4];
+    header.extend(date.to_be_bytes());
+    assert_eq!(creation_time(&header), Some(1_706_745_600));
+    let mut extended = vec![1, 0, 0, 0];
+    extended.extend(u64::from(date).to_be_bytes());
+    assert_eq!(creation_time(&extended), creation_time(&header));
+    assert_eq!(creation_time(&[0; 8]), None);
+    assert_eq!(creation_time(&[0, 0, 0, 0, 255, 255, 255, 255]), None);
+    assert_eq!(creation_time(&extended[..10]), None);
 }
 
 /// (timescale, duration) from `mvhd`.

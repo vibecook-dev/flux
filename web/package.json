@@ -29,6 +29,7 @@
     "bench:playback": "node scripts/bench-playback.mjs",
     "bench:audio": "nice -n 19 node scripts/bench-audio-switch.mjs",
     "e2e": "nice -n 19 sh -c 'node scripts/e2e-product.mjs && node scripts/e2e-bench.mjs && node scripts/e2e-playback.mjs'",
+    "e2e:photos": "node scripts/e2e-photos.mjs",
     "e2e:product": "nice -n 19 node scripts/e2e-product.mjs",
     "e2e:bench": "nice -n 19 node scripts/e2e-bench.mjs",
     "e2e:playback": "nice -n 19 node scripts/e2e-playback.mjs",

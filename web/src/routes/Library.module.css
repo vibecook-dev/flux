@@ -6,6 +6,40 @@
   display: grid;
   gap: 10px;
   margin-bottom: 22px;
+  overflow-wrap: anywhere;
+}
+
+.gridWrap .square {
+  aspect-ratio: 1;
+}
+
+.mediaRow {
+  display: flex;
+  margin: 0 0 6px;
+}
+
+[data-camera] .gridWrap {
+  padding-right: 0;
+}
+
+.videoBadge {
+  position: absolute;
+  bottom: 12px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: var(--pill);
+  background: rgb(0 0 0 / 65%);
+  color: white;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.videoBadge svg {
+  width: 12px;
+  height: 12px;
 }
 
 .notice {
@@ -278,7 +312,18 @@
   white-space: nowrap;
 }
 
+[data-camera] .toolbar {
+  flex-wrap: wrap;
+}
+
 @media (max-width: 699px) {
+  [data-camera] .chips.viewChips {
+    max-width: 100%;
+  }
+  [data-camera] .viewChips .chip {
+    padding-inline: clamp(7px, 2.8vw, 14px);
+  }
+
   .toolbar {
     flex-wrap: wrap;
     top: 56px;
@@ -291,6 +336,7 @@
 
   .sort {
     width: 150px;
+    flex: 1 1 130px;
   }
 
   .chips {

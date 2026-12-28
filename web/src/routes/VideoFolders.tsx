@@ -4,14 +4,14 @@
  * by name, date or length. Folders are links (Back goes up again); sort and filter
  * live in the query string like the library grid's.
  */
-import { useDeferredValue, useRef } from 'react';
+import { useDeferredValue, useRef, type ReactNode } from 'react';
 import { Link } from '../app/Link';
 import { setQuery } from '../app/router';
 import { guardRefusal } from '../api/client';
 import { useFolderList } from '../api/folder-list';
 import { breadcrumbs, FOLDER_SORT_LABELS, folderHref, parseFolderSort } from '../api/folders';
 import { foldForSearch, formatCount } from '../api/format';
-import { FOLDER_SORTS, type Library } from '../api/types';
+import { FOLDER_SORTS, type FolderEntry, type FolderRef, type Library } from '../api/types';
 import { PosterCard } from '../components/Cards';
 import { Icon } from '../components/Icon';
 import { VirtualGrid, type CellArgs, type VirtualGridHandle } from '../components/VirtualGrid';
@@ -19,7 +19,7 @@ import styles from './Library.module.css';
 
 const plural = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
 
-export function VideoFolders({ lib, query }: { lib: Library; query: URLSearchParams }) {
+export function VideoFolders({ lib, query, onWall }: { lib: Library; query: URLSearchParams; onWall: () => void }) {
   const folder = query.get('folder') ?? '';
   const sort = parseFolderSort(query.get('fsort'));
   const text = query.get('q') ?? '';
@@ -31,7 +31,6 @@ export function VideoFolders({ lib, query }: { lib: Library; query: URLSearchPar
   const folders = needle ? list.folders.filter((f) => foldForSearch(f.name).includes(needle)) : list.folders;
   const items = needle ? list.items.filter((i) => foldForSearch(i.title).includes(needle)) : list.items;
   const count = needle ? items.length : (list.total ?? list.items.length);
-  const crumbs = breadcrumbs(list.parents, list.at);
   const atTop = folder === '';
 
   const renderCell = ({ index, width, tabIndex, deferImage, onKeyDown }: CellArgs) => {
@@ -54,9 +53,67 @@ export function VideoFolders({ lib, query }: { lib: Library; query: URLSearchPar
       : 'Loading';
 
   return (
+    <FolderBrowser
+      title={atTop ? lib.name : list.at?.name}
+      summary={summary}
+      text={text}
+      at={list.at}
+      parents={list.parents}
+      href={(path) => folderHref(lib.id, path, sort)}
+      folders={folders}
+      label={(n) => plural(n, 'video', 'videos')}
+      views={<button type="button" className={styles.chip} aria-pressed="false" onClick={onWall}>All videos</button>}
+      sort={sort}
+      sorts={FOLDER_SORTS}
+      labels={FOLDER_SORT_LABELS}
+      onSort={(s) => setQuery({ fsort: s === 'title' ? null : s })}
+    >
+      {list.error !== null && list.items.length === 0 && list.folders.length === 0 ? (
+        <div className={styles.empty}>
+          <p>{guardRefusal(list.error) ?? 'Couldn’t load this folder. It may be gone, or the server didn’t answer.'}</p>
+          <div className={styles.emptyActions}>
+            <button type="button" className="btn" onClick={() => list.load()}>Try again</button>
+            {!atTop && <Link className="btn btn-ghost" to={folderHref(lib.id, '', sort)}>Back to {lib.name}</Link>}
+          </div>
+        </div>
+      ) : list.done && count === 0 && folders.length === 0 ? (
+        <div className={styles.empty}>
+          <p>{needle ? 'Nothing here matches.' : 'No videos here yet. Add files to this folder and flux will pick them up.'}</p>
+          {needle && <button type="button" className="btn" onClick={() => setQuery({ q: null })}>Clear filter</button>}
+        </div>
+      ) : count > 0 && (
+        <div className={styles.gridWrap}>
+          <VirtualGrid ref={grid} count={count} renderCell={renderCell} label={`${list.at?.name ?? lib.name} videos`} minCellWidth={150} stickyOffset={72} />
+        </div>
+      )}
+    </FolderBrowser>
+  );
+}
+
+export function FolderBrowser<S extends string>({
+  title, summary, text, at, parents, href, views, media, sort, sorts, labels, onSort, folders, label, children,
+}: {
+  title?: string;
+  summary: string;
+  text: string;
+  at: FolderRef | null;
+  parents: FolderRef[];
+  href: (path: string) => string;
+  views: ReactNode;
+  media?: ReactNode;
+  sort: S;
+  sorts: readonly S[];
+  labels: Record<S, string>;
+  onSort: (value: S) => void;
+  folders: FolderEntry[];
+  label: (count: number) => string;
+  children: ReactNode;
+}) {
+  const crumbs = breadcrumbs(parents, at);
+  return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <h1 className="display-l">{atTop ? lib.name : (list.at?.name ?? ' ')}</h1>
+        <h1 className="display-l">{title ?? ' '}</h1>
         <p className="edge">{summary}</p>
       </header>
 
@@ -68,7 +125,7 @@ export function VideoFolders({ lib, query }: { lib: Library; query: URLSearchPar
                 {c.current ? (
                   <span aria-current="page">{c.ref.name}</span>
                 ) : (
-                  <Link to={folderHref(lib.id, c.ref.folder, sort)}>{c.ref.name}</Link>
+                  <Link to={href(c.ref.folder)}>{c.ref.name}</Link>
                 )}
               </li>
             ))}
@@ -76,6 +133,7 @@ export function VideoFolders({ lib, query }: { lib: Library; query: URLSearchPar
         </nav>
       )}
 
+      {media}
       <div className={styles.toolbar}>
         <label className={styles.filter}>
           <Icon name="search" />
@@ -86,67 +144,34 @@ export function VideoFolders({ lib, query }: { lib: Library; query: URLSearchPar
           <button type="button" className={styles.chip} aria-pressed="true">
             Folders
           </button>
-          <button type="button" className={styles.chip} aria-pressed="false" onClick={() => setQuery({ view: 'all', folder: null, q: null })}>
-            All videos
-          </button>
+          {views}
         </div>
         <label className={styles.sort}>
           <span className="visually-hidden">Sort</span>
-          <select className="select" value={sort} onChange={(e) => setQuery({ fsort: e.target.value === 'title' ? null : e.target.value })}>
-            {FOLDER_SORTS.map((s) => (
+          <select className="select" value={sort} onChange={(e) => onSort(e.target.value as S)}>
+            {sorts.map((s) => (
               <option key={s} value={s}>
-                {FOLDER_SORT_LABELS[s]}
+                {labels[s]}
               </option>
             ))}
           </select>
         </label>
       </div>
 
-      {list.error !== null && list.items.length === 0 && list.folders.length === 0 ? (
-        <div className={styles.empty}>
-          <p>{guardRefusal(list.error) ?? 'Couldn’t load this folder. It may be gone, or the server didn’t answer.'}</p>
-          <div className={styles.emptyActions}>
-            <button type="button" className="btn" onClick={() => list.load()}>
-              Try again
-            </button>
-            {!atTop && (
-              <Link className="btn btn-ghost" to={folderHref(lib.id, '', sort)}>
-                Back to {lib.name}
+      {folders.length > 0 && (
+        <ul className={styles.folders} aria-label="Folders">
+          {folders.map((f) => (
+            <li key={f.folder}>
+              <Link to={href(f.folder)} className={styles.folderTile}>
+                <Icon name="folder" />
+                <span className={styles.folderName}>{f.name}</span>
+                <span className="edge">{label(f.item_count)}</span>
               </Link>
-            )}
-          </div>
-        </div>
-      ) : list.done && count === 0 && folders.length === 0 ? (
-        <div className={styles.empty}>
-          <p>{needle ? 'Nothing here matches.' : 'No videos here yet. Add files to this folder and flux will pick them up.'}</p>
-          {needle && (
-            <button type="button" className="btn" onClick={() => setQuery({ q: null })}>
-              Clear filter
-            </button>
-          )}
-        </div>
-      ) : (
-        <>
-          {folders.length > 0 && (
-            <ul className={styles.folders} aria-label="Folders">
-              {folders.map((f) => (
-                <li key={f.folder}>
-                  <Link to={folderHref(lib.id, f.folder, sort)} className={styles.folderTile}>
-                    <Icon name="folder" />
-                    <span className={styles.folderName}>{f.name}</span>
-                    <span className="edge">{plural(f.item_count, 'video', 'videos')}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-          {count > 0 && (
-            <div className={styles.gridWrap}>
-              <VirtualGrid ref={grid} count={count} renderCell={renderCell} label={`${list.at?.name ?? lib.name} videos`} minCellWidth={150} stickyOffset={72} />
-            </div>
-          )}
-        </>
+            </li>
+          ))}
+        </ul>
       )}
+      {children}
     </div>
   );
 }

@@ -92,6 +92,7 @@ pub async fn build_state(
     let state = Arc::new(AppState {
         play: PlayState::new(&cfg.data_dir, engine.config().asset_cache_bytes),
         art: Arc::new(ArtStore::new(&cfg.data_dir)),
+        photos: Arc::new(crate::photos::Store::new(&cfg.data_dir)),
         catalog,
         scanner,
         engine,
@@ -135,6 +136,9 @@ pub async fn start_with(
     };
     let mut tasks = Vec::new();
     if let Some(rx) = scan_events {
+        if cfg.jobs {
+            tasks.push(crate::photos::warm_recent(state.clone()));
+        }
         tasks.push(state.events.forward(rx));
     }
     let router = api::router(state.clone());
@@ -223,6 +227,7 @@ pub async fn start_with(
     }
     if cfg.jobs {
         tasks.push(jobs::spawn(state.clone()));
+        tasks.push(crate::photos::colour_worker(state.clone()));
     }
     // Idle playback gives the caches' memory back.
     tasks.push(tokio::spawn(crate::play::trim_when_idle(

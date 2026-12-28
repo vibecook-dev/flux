@@ -6,6 +6,9 @@
  * placeholders at their final size.
  */
 import type { Id, ItemSummary } from '../../api/types';
+import { formatClock } from '../../api/format';
+import type { MediaTile } from '../../api/media-list';
+import { resolveUrl } from '../../config';
 import { artElement, artLabel, loadArt, resizeArt } from '../art';
 import artStyles from '../art.module.css';
 import { clamp, el, flip, prefs, reducedMotion } from '../dom';
@@ -45,6 +48,9 @@ export class WallView implements LensView {
   private padL = 16;
   private padX = 16;
   private height = 0;
+  private cols = 1;
+  private scale = 1;
+  private gridTop = 0;
   private tiles = new Map<Id, Tile>();
   private heads = new Map<string, HTMLElement>();
   private skels = new Map<number, HTMLElement>();
@@ -75,6 +81,7 @@ export class WallView implements LensView {
     this.total = ctx.total;
     this.level = clamp(Math.round(prefs.get('wall.level', 2)), 0, LEVELS.length - 1);
     root.classList.add(styles.wall);
+    if (ctx.window) root.classList.add(styles.mediaWall);
     this.scroller = el('div', styles.scroller);
     this.content = el('div', styles.content, { role: 'grid', 'aria-label': 'Library' });
     this.scroller.append(this.content);
@@ -86,14 +93,16 @@ export class WallView implements LensView {
       this.buildAccessory();
     }
     this.layout();
+    // Reveal before reporting the visible range. Reporting the top row
+    // first would evict a deep Gallery selection from a paged library.
+    const focus = ctx.window ? ctx.window.anchor(ctx.focus) : ctx.focus;
+    if (focus !== null) this.reveal(focus, false);
     this.render();
     this.ro = new ResizeObserver(() => {
       this.layout();
       this.render();
     });
     this.ro.observe(root);
-    // Arriving from another lens (or back from detail): keep your place.
-    if (ctx.focus !== null) this.reveal(ctx.focus, false);
   }
 
   // ── layout model ──
@@ -103,22 +112,35 @@ export class WallView implements LensView {
     const W = this.root.clientWidth || window.innerWidth;
     const safe = this.ctx.safe;
     this.padX = this.level === 0 ? 14 : clamp(W * 0.035, 16, 56);
-    this.padL = this.level === 0 && !this.mini ? clamp(W * 0.11, 84, 168) : this.padX;
+    const windowed = this.ctx.window;
+    const H = this.scroller.clientHeight || window.innerHeight;
+    this.padL = this.level === 0 && !this.mini && !windowed ? clamp(W * 0.11, 84, 168) : this.padX;
     const items = this.items;
+    const inner = Math.max(1, W - this.padL - this.padX);
+    // Bound the number of decodes even on an ultra-wide Overview.
+    const budget = [240, 180, 128, 84][this.level];
+    const target = windowed ? Math.max(Math.min(L.w, inner / [6, 4, 3, 2][this.level]), Math.sqrt(inner * (H + 400) / budget)) : L.w;
+    this.gridTop = this.mini ? 24 : safe.top + (this.level === 0 ? 8 : 14);
     const out = layoutWall({
+      offset: windowed?.offset,
       count: items.length,
       total: this.total,
       sectionAt: (i) => this.ctx.sectionOf(items[i]),
-      inner: W - this.padL - this.padX,
+      inner,
       padL: this.padL,
-      w: L.w,
+      w: target,
       gap: L.gap,
       cap: L.cap,
       head: L.head,
-      top: this.mini ? 24 : safe.top + (this.level === 0 ? 8 : 14),
+      top: this.gridTop,
       bottom: this.mini ? 24 : safe.bottom + 48,
     });
     ({ rows: this.rows, px: this.px, py: this.py, rowOf: this.rowOf, tileW: this.tileW, tileH: this.tileH, height: this.height } = out);
+    this.cols = out.cols;
+    // Browsers clamp very tall scroll containers. Map their scroll range
+    // to logical row coordinates for a million-item phone library.
+    this.scale = windowed ? Math.max(1, (this.height - H) / 12_000_000) : 1;
+    if (this.scale > 1) this.height = 12_000_000 + H;
     this.content.style.height = `${this.height}px`;
     this.root.dataset.level = String(this.level);
     if (this.zoomLabel && this.zoomOut && this.zoomIn) {
@@ -135,9 +157,17 @@ export class WallView implements LensView {
   // ── rendering ──
 
   private render(): void {
-    const top = this.scroller.scrollTop - OVERSCAN;
-    const bottom = this.scroller.scrollTop + (this.scroller.clientHeight || window.innerHeight) + OVERSCAN;
+    const win = this.ctx.window;
+    const overscan = win ? Math.min(200, this.tileH * 2) : OVERSCAN;
+    const top = this.scroll - overscan;
+    const bottom = this.scroll + (this.scroller.clientHeight || window.innerHeight) + overscan;
     const L = LEVELS[this.level];
+    if (win && this.total) {
+      const stride = this.tileH + L.gap;
+      const first = Math.max(0, Math.floor((top - this.gridTop) / stride) * this.cols);
+      const end = Math.min(this.total, Math.ceil((bottom - this.gridTop) / stride) * this.cols);
+      win.visit(first, end);
+    }
     const seenTiles = new Set<Id>();
     const seenHeads = new Set<string>();
     const seenSkels = new Set<number>();
@@ -214,6 +244,7 @@ export class WallView implements LensView {
   }
 
   private place(node: HTMLElement, x: number, y: number): void {
+    if (this.scale > 1) y -= this.scroller.scrollTop * (this.scale - 1);
     node.style.transform = `translate(${x}px, ${y}px)`;
     node.style.width = `${this.tileW}px`;
   }
@@ -221,8 +252,11 @@ export class WallView implements LensView {
   private makeTile(item: ItemSummary, index: number): Tile {
     // A real link: middle-click and "open in new tab" work; a plain click flies the poster instead.
     // It carries the build's base ('/' unless built for a sub-path, src/app/base.ts).
-    const node = el('a', styles.tile, { href: `${import.meta.env.BASE_URL}item/${item.id}`, role: 'gridcell', tabindex: '-1', 'data-id': item.id, 'aria-label': artLabel(item), draggable: 'false' });
+    const media = (item as Partial<MediaTile>).media;
+    const href = media && !media.video ? resolveUrl(`/api/v1/photos/${media.id}/preview?v=${encodeURIComponent(media.version)}`) : `${import.meta.env.BASE_URL}item/${item.id}`;
+    const node = el('a', styles.tile, { href, role: 'gridcell', tabindex: '-1', 'data-id': item.id, 'data-photo': media?.id, 'data-video': media?.video?.item_id, 'aria-label': artLabel(item), draggable: 'false' });
     const art = artElement(item, { width: this.tileW, defer: this.fast, placeholder: this.fast ? 'flat' : 'blur', bare: this.level === 0, className: styles.art });
+    if (media?.video) art.append(el('b', styles.clip, { 'aria-hidden': 'true' }, media.video.duration_ms ? `▶ ${formatClock(media.video.duration_ms)}` : '▶'));
     node.append(art);
     const cap = el('div', styles.cap);
     cap.append(el('b', null, null, item.parent_title && item.kind === 'episode' ? `${item.parent_title}: ${item.title}` : item.title));
@@ -246,13 +280,14 @@ export class WallView implements LensView {
   // ── updates ──
 
   update(items: readonly ItemSummary[], total: number): void {
-    const before = [...this.tiles.values()].map((t) => t.el);
-    const f = flip(before, { duration: 480 });
+    const f = this.ctx.window ? null : flip([...this.tiles.values()].map((t) => t.el), { duration: 480 });
+    if (this.hoverT) clearTimeout(this.hoverT);
     const prevFocusId = this.focusIndex >= 0 ? this.items[this.focusIndex]?.id : undefined;
-    const keep = new Set(items.map((i) => i.id));
+    const keep = new Map(items.map((i) => [i.id, i]));
     for (const [id, t] of this.tiles) {
-      if (!keep.has(id)) {
-        this.vanish(t.el);
+      if (!keep.has(id) || (this.ctx.window && this.items[t.index] !== keep.get(id))) {
+        if (this.ctx.window) t.el.remove();
+        else this.vanish(t.el);
         this.tiles.delete(id);
       }
     }
@@ -263,7 +298,7 @@ export class WallView implements LensView {
     // Results shorter than the scroll position: back to the top.
     if (this.scroller.scrollTop > this.height - this.scroller.clientHeight) this.scroller.scrollTop = Math.max(0, this.height - this.scroller.clientHeight);
     this.render();
-    f.play([...this.tiles.values()].map((t) => t.el));
+    f?.play([...this.tiles.values()].map((t) => t.el));
   }
 
   private vanish(node: HTMLElement): void {
@@ -287,20 +322,28 @@ export class WallView implements LensView {
 
   // ── zoom ──
 
+  private get scroll(): number {
+    return this.scroller.scrollTop * this.scale;
+  }
+
+  private set scroll(value: number) {
+    this.scroller.scrollTop = value / this.scale;
+  }
+
   private setLevel(n: number, point?: { x: number; y: number }): void {
     n = clamp(n, 0, LEVELS.length - 1);
     if (n === this.level) return;
     const anchor = this.anchorIndex(point);
     const sr = this.scroller.getBoundingClientRect();
-    const p = point ?? (anchor >= 0 ? { x: sr.left + this.px[anchor] + this.tileW / 2, y: sr.top + this.py[anchor] - this.scroller.scrollTop + this.tileH / 2 } : null);
-    const u = anchor >= 0 && p ? clamp((p.y - (sr.top + this.py[anchor] - this.scroller.scrollTop)) / this.tileH, 0, 1) : 0.5;
+    const p = point ?? (anchor >= 0 ? { x: sr.left + this.px[anchor] + this.tileW / 2, y: sr.top + this.py[anchor] - this.scroll + this.tileH / 2 } : null);
+    const u = anchor >= 0 && p ? clamp((p.y - (sr.top + this.py[anchor] - this.scroll)) / this.tileH, 0, 1) : 0.5;
     const f = flip([...this.tiles.values()].map((t) => t.el), { duration: 560 });
     this.level = n;
     prefs.set('wall.level', n);
     this.layout();
     if (anchor >= 0 && p) {
       this.quietUntil = performance.now() + 200;
-      this.scroller.scrollTop = this.py[anchor] + u * this.tileH - (p.y - sr.top);
+      this.scroll = this.py[anchor] + u * this.tileH - (p.y - sr.top);
     }
     // Tiles keep their art; only the size hint and the mosaic's bareness change.
     for (const t of this.tiles.values()) {
@@ -315,7 +358,7 @@ export class WallView implements LensView {
   private anchorIndex(point?: { x: number; y: number }): number {
     const sr = this.scroller.getBoundingClientRect();
     if (point) {
-      const y = point.y - sr.top + this.scroller.scrollTop;
+      const y = point.y - sr.top + this.scroll;
       const r = this.rows[this.rowAt(y)];
       if (r && r.kind === 'items') {
         const col = clamp(Math.floor((point.x - sr.left - this.padL) / (this.tileW + LEVELS[this.level].gap)), 0, r.end - r.start - 1);
@@ -324,7 +367,7 @@ export class WallView implements LensView {
     }
     if (this.focusIndex >= 0) return this.focusIndex;
     // The middle of the view, or the nearest row of titles to it (the middle may be a heading).
-    const mid = this.rowAt(this.scroller.scrollTop + this.scroller.clientHeight / 2);
+    const mid = this.rowAt(this.scroll + this.scroller.clientHeight / 2);
     for (let d = 0; d < this.rows.length; d++) {
       for (const k of [mid + d, mid - d]) {
         const r = this.rows[k];
@@ -338,8 +381,8 @@ export class WallView implements LensView {
   private startIndex(): number {
     const f = this.ctx.focus;
     const t = f !== null ? this.tiles.get(f) : undefined;
-    const top = this.scroller.scrollTop + this.ctx.safe.top;
-    const bottom = this.scroller.scrollTop + this.scroller.clientHeight - this.ctx.safe.bottom;
+    const top = this.scroll + this.ctx.safe.top;
+    const bottom = this.scroll + this.scroller.clientHeight - this.ctx.safe.bottom;
     if (t && this.py[t.index] + this.tileH > top && this.py[t.index] < bottom) return t.index;
     for (let r = this.rowAt(top); r < this.rows.length && this.rows[r].y < bottom; r++) {
       const row = this.rows[r];
@@ -579,14 +622,14 @@ export class WallView implements LensView {
   private scrollToIndex(i: number, align: 'nearest' | 'center', instant = false): void {
     const safe = this.ctx.safe;
     const top = this.py[i];
-    const viewTop = this.scroller.scrollTop + safe.top + 12;
-    const viewBottom = this.scroller.scrollTop + this.scroller.clientHeight - safe.bottom - 12;
+    const viewTop = this.scroll + safe.top + 12;
+    const viewBottom = this.scroll + this.scroller.clientHeight - safe.bottom - 12;
     let target: number | null = null;
     if (align === 'center') target = top + this.tileH / 2 - this.scroller.clientHeight / 2;
     else if (top < viewTop) target = top - safe.top - 12;
     else if (top + this.tileH > viewBottom) target = top + this.tileH - this.scroller.clientHeight + safe.bottom + 12;
     if (target === null) return;
-    this.scroller.scrollTo({ top: Math.max(0, target), behavior: instant || reducedMotion() || align === 'center' ? 'auto' : 'smooth' });
+    this.scroller.scrollTo({ top: Math.max(0, target / this.scale), behavior: instant || reducedMotion() || align === 'center' ? 'auto' : 'smooth' });
     this.render();
   }
 
@@ -613,7 +656,7 @@ export class WallView implements LensView {
     const i = this.items.findIndex((x) => x.id === id);
     if (i < 0) return null;
     const sr = this.scroller.getBoundingClientRect();
-    return new DOMRect(sr.left + this.px[i], sr.top + this.py[i] - this.scroller.scrollTop, this.tileW, this.tileW * 1.5);
+    return new DOMRect(sr.left + this.px[i], sr.top + this.py[i] - this.scroll, this.tileW, this.tileW * (this.ctx.window ? 1 : 1.5));
   }
 
   artOf(id: Id): HTMLElement | null {
@@ -624,10 +667,10 @@ export class WallView implements LensView {
     const i = this.items.findIndex((x) => x.id === id);
     if (i < 0) return;
     const y = this.py[i];
-    const visible = y >= this.scroller.scrollTop + this.ctx.safe.top && y + this.tileH <= this.scroller.scrollTop + this.scroller.clientHeight - this.ctx.safe.bottom;
+    const visible = y >= this.scroll + this.ctx.safe.top && y + this.tileH <= this.scroll + this.scroller.clientHeight - this.ctx.safe.bottom;
     if (!visible) {
       this.quietUntil = performance.now() + 200;
-      this.scroller.scrollTop = Math.max(0, y + this.tileH / 2 - this.scroller.clientHeight / 2);
+      this.scroll = Math.max(0, y + this.tileH / 2 - this.scroller.clientHeight / 2);
       this.render();
     }
     if (mark) this.setKeyFocus(i, false);
