@@ -1,25 +1,15 @@
+# Checks the Fire TV app: the core's tests, lint, the app's tests, and the
+# release APK, signed with a test key and started on an emulator. Called by
+# ci.yml, whose `CI OK` check needs it. build.yml builds the released APK, with
+# the same action.
 name: Fire TV
 
 on:
-  pull_request:
-    paths:
-      - 'firetv/**'
-      - 'web/src/api/__golden__/golden.json'
-      - '.github/workflows/firetv.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'firetv/**'
-      - 'web/src/api/__golden__/golden.json'
-      - '.github/workflows/firetv.yml'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: firetv-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   core:
@@ -59,3 +49,19 @@ jobs:
       - name: Lint, test and build Flux for Fire TV
         working-directory: firetv
         run: ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+
+  package:
+    name: Release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fails when Release Please didn't give the app the release's version.
+      - name: Version
+        id: version
+        run: echo "version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/firetv-apk
+        with:
+          version: ${{ steps.version.outputs.version }}

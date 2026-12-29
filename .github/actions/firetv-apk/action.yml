@@ -1,0 +1,73 @@
+# Builds the Fire TV app's release APK, signs it and starts it on an emulator
+# of the oldest Android TV it supports.
+#
+# With a keystore, the APK is the one a release attaches,
+# dist/flux-<version>-firetv.apk. Without one, a key made for this run signs
+# dist/flux-<version>-firetv-test.apk: the same build and the same test, for
+# pull requests and for releases from before the key exists.
+#
+# Used by build.yml (releases and the dry run, which pass the secrets) and
+# firetv.yml (pull requests and main, which have none). The key goes to the
+# signing step alone, and there is no Gradle cache: a cache another run could
+# have written must not reach a release.
+name: Fire TV APK
+description: Build, sign and smoke-test flux-<version>-firetv.apk.
+
+inputs:
+  version:
+    description: The version the APK must have.
+    required: true
+  keystore:
+    description: The release keystore (PKCS 12), in base64; empty for a test key.
+    default: ""
+  keystore-password:
+    description: Its password.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Checks gradle-wrapper.jar, a binary nobody can review in a diff,
+    # against the checksums Gradle publishes.
+    - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: 21
+    # Licensee fails on a library whose licence the app doesn't carry.
+    - name: Build the release APK
+      shell: bash
+      working-directory: firetv
+      run: ./gradlew :app:licenseeAndroidRelease :app:assembleRelease
+    - name: Sign the APK
+      id: sign
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        FIRETV_KEYSTORE: ${{ inputs.keystore }}
+        FIRETV_KEYSTORE_PASSWORD: ${{ inputs.keystore-password }}
+      run: |
+        args=(--version "$VERSION" --out dist)
+        if [ -z "$FIRETV_KEYSTORE" ]; then args+=(--test-key); fi
+        scripts/package/firetv-apk.sh "${args[@]}" firetv/app/build/outputs/apk/release/app-release-unsigned.apk | tee "$RUNNER_TEMP/apk"
+        echo "apk=$(sed -n 1p "$RUNNER_TEMP/apk")" >> "$GITHUB_OUTPUT"
+        {
+          echo "### $(basename "$(sed -n 1p "$RUNNER_TEMP/apk")")"
+          echo '```'
+          sed 1d "$RUNNER_TEMP/apk"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: Start the app on Android TV 7.1
+      shell: bash
+      env:
+        APK: ${{ steps.sign.outputs.apk }}
+        SCREENSHOT: ${{ runner.temp }}/firetv.png
+      run: |
+        sudo chmod 666 /dev/kvm
+        scripts/package/firetv-smoke-test.sh "$APK"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: firetv-first-screen
+        path: ${{ runner.temp }}/firetv.png
+        if-no-files-found: error
+        retention-days: 7

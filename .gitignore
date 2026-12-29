@@ -9,5 +9,8 @@ __pycache__/
 /.cargo/config.toml
 /web/.npmrc
 
+# Signing keys (docs/RELEASING.md, Signing)
+*.p12
+
 # web/scripts/golden-rs is its own Cargo workspace (pnpm golden)
 /web/scripts/golden-rs/target/

@@ -3,9 +3,9 @@
 # release dry run keeps it: checks that every target's package is there (a
 # .tar.gz, or a .zip for Windows, a .deb and .rpm for each Linux target, the
 # Windows installer, and the source of the FFmpeg that installer bundles),
-# adds the source tarball of the jellyfin-ffmpeg the Docker image ships
-# (GPL), and writes SHA256SUMS over all of it. Run it from the repository
-# root.
+# warns when the Fire TV app isn't (build.yml has no key to sign it), adds the
+# source tarball of the jellyfin-ffmpeg the Docker image ships (GPL), and
+# writes SHA256SUMS over all of it. Run it from the repository root.
 #
 # Usage: scripts/package/release-assets.sh --version <version> <dist-dir>
 set -euo pipefail
@@ -32,6 +32,9 @@ for p in "flux-$version-amd64.deb" "flux-$version-arm64.deb" "flux-$version-x86_
   "flux-$version-x86_64-pc-windows-msvc.msi"; do
   [ -s "$dist/$p" ] || die "missing $p in $dist"
 done
+if [ ! -s "$dist/flux-$version-firetv.apk" ]; then
+  echo "::warning title=No Fire TV app in this release::It needs a signing key (docs/RELEASING.md, Signing)."
+fi
 # The Windows installer's FFmpeg: its complete source (ffmpeg-windows-source.sh).
 ffw=$(sed -n 's/^FFMPEG_VERSION=//p' scripts/package/ffmpeg-windows.env)
 [ -s "$dist/ffmpeg-$ffw-windows-source.tar" ] || die "missing ffmpeg-$ffw-windows-source.tar in $dist"
@@ -44,10 +47,12 @@ curl -fsSL --retry 3 --proto '=https' -o "$dist/jellyfin-ffmpeg-$jf-source.tar.g
 (
   cd "$dist"
   rm -f SHA256SUMS
+  packages=(*.tar.gz *.zip *.deb *.rpm *.msi *.tar)
+  if [ -s "flux-$version-firetv.apk" ]; then packages+=("flux-$version-firetv.apk"); fi
   if command -v sha256sum > /dev/null; then
-    sha256sum -- *.tar.gz *.zip *.deb *.rpm *.msi *.tar > SHA256SUMS
+    sha256sum -- "${packages[@]}" > SHA256SUMS
   else
-    shasum -a 256 -- *.tar.gz *.zip *.deb *.rpm *.msi *.tar > SHA256SUMS
+    shasum -a 256 -- "${packages[@]}" > SHA256SUMS
   fi
   cat SHA256SUMS
 )

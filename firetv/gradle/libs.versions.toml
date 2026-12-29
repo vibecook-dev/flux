@@ -7,6 +7,7 @@ compose-bom = "2026.12.00"
 coroutines = "1.11.0"
 junit = "4.13.2"
 kotlin = "2.5.0"
+licensee = "1.14.1"
 lifecycle = "2.11.1"
 media3 = "1.11.2"
 okhttp = "5.5.1"
@@ -41,3 +42,4 @@ android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+licensee = { id = "app.cash.licensee", version.ref = "licensee" }
