@@ -923,6 +923,10 @@ When flux is updated, pages that are already open say *flux was updated*,
 with a button to reload. A page that needs a screen whose code changed
 reloads onto the new version by itself, or says why it can't.
 
+**Fire TV** has a native app of its own, `flux-<version>-firetv.apk` in the
+releases: [firetv/README.md](../firetv/README.md) says how to install and
+connect it.
+
 ## Building from source
 
 You need:

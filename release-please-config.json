@@ -26,6 +26,10 @@
         },
         {
           "type": "generic",
+          "path": "firetv/app/build.gradle.kts"
+        },
+        {
+          "type": "generic",
           "path": "docker/compose.yaml"
         },
         {

@@ -363,11 +363,41 @@ jobs:
       - name: hadolint
         run: hadolint Dockerfile
 
+  # The Fire TV app is part of every release, so a change that breaks it must
+  # not reach main. A pull request that touches nothing it is made of skips it.
+  firetv-changed:
+    name: Fire TV changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      # A pull request's merge commit and its parents: the first is main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            firetv web/src/api/__golden__/golden.json 'scripts/package/firetv-*.sh' \
+            .github/actions/firetv-apk .github/workflows/firetv.yml .github/workflows/ci.yml; then
+            run=false
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
+  firetv:
+    name: Fire TV
+    needs: firetv-changed
+    if: needs.firetv-changed.outputs.run == 'true'
+    uses: ./.github/workflows/firetv.yml
+
   # One stable check for branch protection: it fails if any job above did.
   ci-ok:
     name: CI OK
     if: always()
-    needs: [fmt, rust, windows, msrv, web, deny, lint]
+    needs: [fmt, rust, windows, msrv, web, deny, lint, firetv-changed, firetv]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -382,7 +412,8 @@ jobs:
             echo "|---|---|"
             jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<< "$NEEDS"
           } >> "$GITHUB_STEP_SUMMARY"
-          if jq -e 'to_entries | any(.value.result != "success")' <<< "$NEEDS" > /dev/null; then
+          # Only the Fire TV app may be skipped (firetv-changed says when).
+          if jq -e 'to_entries | any(.value.result != "success" and (.key != "firetv" or .value.result != "skipped"))' <<< "$NEEDS" > /dev/null; then
             echo "::error::A CI job failed or was cancelled; see the table in the summary."
             exit 1
           fi

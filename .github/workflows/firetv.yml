@@ -1,0 +1,67 @@
+# Checks the Fire TV app: the core's tests, lint, the app's tests, and the
+# release APK, signed with a test key and started on an emulator. Called by
+# ci.yml, whose `CI OK` check needs it. build.yml builds the released APK, with
+# the same action.
+name: Fire TV
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Kotlin core tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Checks gradle-wrapper.jar, a binary nobody can review in a diff,
+      # against the checksums Gradle publishes.
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Run FluxCore tests
+        working-directory: firetv
+        run: ./gradlew -p core test
+
+  app:
+    name: Lint, app tests and debug build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      # The runner already has the Android SDK. The tests need no emulator:
+      # Robolectric runs the app on the versions of Android that AppTest names.
+      - name: Lint, test and build Flux for Fire TV
+        working-directory: firetv
+        run: ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+
+  package:
+    name: Release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fails when Release Please didn't give the app the release's version.
+      - name: Version
+        id: version
+        run: echo "version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/firetv-apk
+        with:
+          version: ${{ steps.version.outputs.version }}

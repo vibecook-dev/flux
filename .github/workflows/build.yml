@@ -1,8 +1,9 @@
 # Builds flux release packages: the web bundle once, THIRD_PARTY_LICENSES
 # once, then flux-server per target, packaged by scripts/package/package.sh as
-# flux-<version>-<target>.tar.gz (.zip for Windows). Called by release.yml
-# (all targets) and docker.yml (Linux only). Uploads one artifact per target,
-# named package-<target>, holding that package.
+# flux-<version>-<target>.tar.gz (.zip for Windows), and the Fire TV app as
+# flux-<version>-firetv.apk. Called by release.yml (all targets) and docker.yml
+# (Linux only). Uploads one artifact per target, named package-<target>,
+# holding that package.
 #
 # No caches: these packages are published (releases, the :edge image), so
 # they are built from the lockfiles alone, never from a cache another
@@ -429,6 +430,36 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.msi
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # The Fire TV app, signed when the repository has its key
+  # (docs/RELEASING.md, Signing). Without the key it is built and tested but
+  # not kept, because an app signed with another key couldn't be updated later;
+  # release-assets.sh then warns that the release has none.
+  firetv:
+    name: Package firetv
+    if: inputs.targets == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SIGNED: ${{ secrets.FIRETV_KEYSTORE != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/firetv-apk
+        with:
+          version: ${{ inputs.version }}
+          keystore: ${{ secrets.FIRETV_KEYSTORE }}
+          keystore-password: ${{ secrets.FIRETV_KEYSTORE_PASSWORD }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.SIGNED == 'true'
+        with:
+          name: package-firetv
+          path: dist/*.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What shows until the first frame of Compose. -->
+    <style name="Theme.Flux" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/canvas</item>
+    </style>
+    <color name="canvas">#0B0B0E</color>
+</resources>
