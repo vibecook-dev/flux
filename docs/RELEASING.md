@@ -46,25 +46,25 @@ would remove this step.
    sets no `changelog-sections`, so its defaults apply, and they have no
    `deps` section. Dependabot follows the same rule
    (`.github/dependabot.yml`): bumps of what ships (cargo crates in the
-   workspace, npm production dependencies, the Docker base image) are
-   `fix(deps):`; npm development dependencies are `chore(deps-dev):`,
-   `web/scripts/golden-rs` (a dev tool, not shipped) and the Fire TV
-   client's Gradle dependencies (built from source) `chore(deps):` and
-   GitHub Actions `ci(deps):`. Dependabot counts every cargo dependency as
-   a production one, so workspace dev-dependency bumps are `fix(deps):`
-   too.
+   workspace, npm production dependencies, the Fire TV app's Gradle
+   dependencies, the Docker base image) are `fix(deps):`; npm development
+   dependencies are `chore(deps-dev):`, `web/scripts/golden-rs` (a dev
+   tool, not shipped) `chore(deps):` and GitHub Actions `ci(deps):`.
+   Dependabot counts every cargo and Gradle dependency as a production
+   one, so bumps of what only their tests use are `fix(deps):` too.
 2. **Release Please keeps a release PR open** (`chore(main): release …`),
-   updated on every push to `main` (`.github/workflows/release-please.yml`).
-   It bumps the version in `Cargo.toml` (`[workspace.package]`),
-   `web/package.json` and the example versions in `docs/INSTALL.md` and
-   `docker/compose.yaml`, and writes `CHANGELOG.md`. The workflow then runs
-   `cargo metadata` on the release branch, which rewrites the workspace
-   crates' entries in `Cargo.lock` and `web/scripts/golden-rs/Cargo.lock`
-   (nothing else), and commits that to the PR. The PR's own `pull_request`
-   CI runs wait for a maintainer's approval (*Actions → the run → Approve
-   and run*): `github-actions[bot]` counts as a first-time contributor. The
-   workflow also dispatches CI on the release branch; its checks land on
-   the PR's head commit.
+   updated on every push to `main`
+   (`.github/workflows/release-please.yml`). It bumps the version in
+   `Cargo.toml` (`[workspace.package]`), `web/package.json`, the Fire TV
+   app (`fluxVersion` in `firetv/app/build.gradle.kts`) and the example
+   versions in `docs/INSTALL.md` and `docker/compose.yaml`, and writes
+   `CHANGELOG.md`. The workflow then runs `cargo metadata` on the release
+   branch, which rewrites the workspace crates' entries in `Cargo.lock`
+   and `web/scripts/golden-rs/Cargo.lock` (nothing else), and commits that
+   to the PR. The PR's own `pull_request` CI runs wait for a maintainer's
+   approval (*Actions → the run → Approve and run*): `github-actions[bot]`
+   counts as a first-time contributor. The workflow also dispatches CI on
+   the release branch; its checks land on the PR's head commit.
 3. **Merging the release PR** makes Release Please create the tag
    `v<version>` and a **draft** GitHub release with the changelog, then call
    `.github/workflows/release.yml` in the same run, which:
@@ -125,6 +125,12 @@ would remove this step.
      (`scripts/package/windows-msi-smoke-test.ps1`); meanwhile an Ubuntu
      job collects that FFmpeg's complete source
      (`scripts/package/ffmpeg-windows-source.sh`);
+   - builds the Fire TV app (`.github/actions/firetv-apk`), fails if it isn't
+     the release's version or has a library whose licence it doesn't carry,
+     signs it when the repository has its key
+     ([below](#signing-and-the-homebrew-tap)), and installs and starts it on
+     an emulator of Android TV 7.1 (`scripts/package/firetv-smoke-test.sh`).
+     Without the key the release goes out without the app, with a warning;
    - uploads the packages, `SHA256SUMS` and the two FFmpeg source archives
      to the release, with a build-provenance attestation per package;
    - builds `ghcr.io/vibecook-dev/flux:<version>` for linux/amd64 and
@@ -154,6 +160,7 @@ Every push to `main` also publishes `ghcr.io/vibecook-dev/flux:edge`.
 | `flux-<version>-x86_64-pc-windows-msvc.zip` | One folder: `flux-server.exe`, `sidecar-slim.exe`, `web\`, `install-kind` (`archive`), `LICENSE.txt`, `THIRD_PARTY_LICENSES.txt` and `README.txt` (`scripts/package/README-windows.txt`). Written by `scripts/package/zip.py`: sorted entries, one timestamp, the same bytes on any OS. |
 | `flux-<version>-<amd64\|arm64>.deb`, `flux-<version>-<x86_64\|aarch64>.rpm` | The Linux packages as system packages (`linux-packages.sh`): `/usr/bin/flux-server`, `/usr/bin/flux`, `/usr/libexec/flux/sidecar-slim`, `/usr/share/flux/` (`install-kind`: `deb` or `rpm`), a system service run by a `flux` account (`/usr/lib/systemd/system/flux.service`, `/usr/lib/sysusers.d/flux.conf`), and `/etc/flux/flux.toml`. Named like the tarballs, not as `flux_0.1.0~alpha.1-1_amd64.deb`: GitHub renames a `~` in an asset's name. |
 | `flux-<version>-x86_64-pc-windows-msvc.msi` | The Windows installer (`scripts/package/windows-msi.ps1`, `scripts/package/windows/flux.wxs`, WiX 7): the zip's files in `C:\Program Files\flux` (`install-kind`: `msi`), FFmpeg in `ffmpeg\` there (BtbN's GPL build, pinned with its SHA-256 in `scripts/package/ffmpeg-windows.env`), the `flux` service (LocalSystem), `C:\ProgramData\flux` for SYSTEM and Administrators only, with a `flux.toml` it never overwrites, a firewall rule for port 8097 (private networks) and a Start menu entry. |
+| `flux-<version>-firetv.apk` | The Fire TV app, when the repository has its signing key (`scripts/package/firetv-apk.sh`): package `dev.vibecook.flux`, for Fire OS 6 and later. Its version code, which Android compares for an update, comes from the version (`versionCodeOf` in `firetv/app/build.gradle.kts`): `0.1.0-alpha.4` is 100004, `0.1.0` is 100999. |
 | `SHA256SUMS` | SHA-256 of every other asset. |
 | `jellyfin-ffmpeg-<version>-source.tar.gz` | Source of the GPL ffmpeg in the Docker image. |
 | `ffmpeg-<version>-windows-source.tar` | The complete source of the FFmpeg in the Windows installer (`scripts/package/ffmpeg-windows-source.sh`): FFmpeg and BtbN's build scripts at the commits the build is of, the build's Dockerfile as BtbN's `generate.sh` writes it, and the source of each library it compiles in, as BtbN's `download.sh` fetches it. GitHub takes assets under 2 GiB and those libraries come to more, so the rest go in `ffmpeg-<version>-windows-source-2.tar` (and on), with the same top folder: unpacked in one place, they make one `libraries/`. |
@@ -221,8 +228,9 @@ repository access:
 - `build.yml` for all five targets, with every package's smoke test
   (x86_64 macOS under Rosetta 2, Windows with its Ctrl-C and Ctrl-Break
   stops), the macOS `minos` check, the `.deb` and `.rpm` and the Windows
-  installer, each installed and removed, and the source of the
-  installer's FFmpeg; the packages carry the version in `Cargo.toml`;
+  installer, each installed and removed, the source of the installer's
+  FFmpeg, and the Fire TV app, started on an emulator; the packages carry
+  the version in `Cargo.toml`;
 - `scripts/package/release-assets.sh` (as `release.yml` does): the
   jellyfin-ffmpeg source tarball and `SHA256SUMS`;
 - the linux/amd64 + linux/arm64 image through `.github/actions/flux-image`
@@ -294,8 +302,8 @@ time.
 
 A release needs no secrets: everything runs on `GITHUB_TOKEN`, with
 least-privilege `permissions:` per job. Optional secrets sign the macOS
-and Windows programs and keep the Homebrew tap up to date
-([below](#signing-and-the-homebrew-tap)).
+and Windows programs, add the Fire TV app and keep the Homebrew tap up to
+date ([below](#signing-and-the-homebrew-tap)).
 These settings are needed once:
 
 - **Settings → Actions → General → Workflow permissions:** check *Allow
@@ -315,8 +323,10 @@ These settings are needed once:
   - the status check **`CI OK`** (GitHub Actions) must pass, on a branch
     that is up to date with `main`. It fails when any CI job fails:
     `Rustfmt`, `Rust (ubuntu-24.04)`, `Rust (ubuntu-24.04-arm)`,
-    `Rust (macos-15)`, `Rust (windows-2025)`, `MSRV`, `Web`, `cargo-deny`
-    and `Lint workflows, scripts and Dockerfile`;
+    `Rust (macos-15)`, `Rust (windows-2025)`, `MSRV`, `Web`, `cargo-deny`,
+    `Lint workflows, scripts and Dockerfile`, and the Fire TV app's checks
+    (`firetv.yml`), which a pull request skips when it changes nothing the
+    app is made of;
   - no force pushes and no deletion of `main`;
   - repository admins may bypass it **only through a pull request** (merge
     a PR with a red check in an emergency, `gh pr merge --admin`); nobody
@@ -405,6 +415,32 @@ users who use WiX in revenue-generating activities and have an annual
 gross revenue of US$10,000 or more, so whether it applies depends on the
 organization's revenue. WiX's source stays under the Microsoft Reciprocal
 License, and WiX built from source isn't covered by the EULA.
+
+**Fire TV: the app's key** (`scripts/package/firetv-apk.sh`). Android takes
+an update only when the same key signed it, so there is one key for all
+releases, and nobody else can make it again. **If it is lost, everyone has to
+uninstall the app before they can install the next version.** Make it once,
+outside the repository:
+
+```sh
+keytool -genkeypair -keystore flux-firetv.p12 -storetype PKCS12 -alias flux \
+  -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Flux"
+base64 < flux-firetv.p12 | gh secret set FIRETV_KEYSTORE --repo vibecook-dev/flux
+gh secret set FIRETV_KEYSTORE_PASSWORD --repo vibecook-dev/flux
+```
+
+`keytool` comes with a JDK, and asks for a password; the last command asks for
+the same one. Then keep `flux-firetv.p12` and the password in a password
+manager, because GitHub never shows a secret again.
+
+| Secret | |
+|---|---|
+| `FIRETV_KEYSTORE` | The keystore, in base64. The key in it is called `flux`. |
+| `FIRETV_KEYSTORE_PASSWORD` | Its password. |
+
+Run the [release dry run](#release-dry-run) once the secrets are in: its
+artifact then has the signed app, and the summary of its *Package firetv* job
+shows the certificate's SHA-256. That number must never change.
 
 **Homebrew: the tap's token.** `HOMEBREW_TAP_TOKEN` is a fine-grained
 personal access token: resource owner `vibecook-dev`, *Only select
@@ -534,11 +570,11 @@ release dry run and the release.
 | Rust toolchain for CI and releases | `RUST_TOOLCHAIN` in `.github/workflows/ci.yml`, `build.yml` and `release-please.yml`. Bump them in one PR and fix new lints there. |
 | MSRV | `rust-version` in `Cargo.toml`; the `MSRV` job reads it. Raise it when a dependency needs a newer Rust. |
 | Node and pnpm | Node in `ci.yml`/`build.yml` (`node-version`); pnpm from `web/package.json` `packageManager`. |
-| Fire TV toolchain | Kotlin and the libraries in `firetv/gradle/libs.versions.toml`. Gradle in `firetv/gradle/wrapper/gradle-wrapper.properties`: change the version and `distributionSha256Sum` together, then run `./gradlew wrapper` in `firetv/` to update the scripts and the jar. |
+| Fire TV toolchain | Kotlin, Licensee (which checks the licences) and the libraries in `firetv/gradle/libs.versions.toml`. Gradle in `firetv/gradle/wrapper/gradle-wrapper.properties`: change the version and `distributionSha256Sum` together, then run `./gradlew wrapper` in `firetv/` to update the scripts and the jar. |
 | Action versions | Every action is pinned to a commit SHA with its version in a comment. Update the SHA and the comment together. |
-| Caches | Only `ci.yml` uses caches (Rust and pnpm). `build.yml` and `.github/actions/flux-image` use none, because what they build is published (releases and `:edge`): a cache written by another run must not reach a release. Keep it that way. The image's arm64 layers pass from one job to the next within a run (artifact `image-layers-arm64`, kept 1 day); that is not a cache. |
+| Caches | Only `ci.yml` uses caches (Rust and pnpm). `build.yml`, `.github/actions/flux-image` and `.github/actions/firetv-apk` use none, because what they build is published (releases and `:edge`): a cache written by another run must not reach a release. Keep it that way. The image's arm64 layers pass from one job to the next within a run (artifact `image-layers-arm64`, kept 1 day); that is not a cache. |
 | cargo-deny, cargo-about, actionlint, hadolint | Versions (and checksums) in `ci.yml` and `build.yml`. |
-| Licence policy | `deny.toml` (CI gate) and `scripts/package/about.toml` (THIRD_PARTY_LICENSES); keep the allowed lists in step. npm licences: `scripts/package/web-licenses.mjs`. |
+| Licence policy | `deny.toml` (CI gate) and `scripts/package/about.toml` (THIRD_PARTY_LICENSES); keep the allowed lists in step. The Fire TV app: `licensee` in `firetv/app/build.gradle.kts`, and the texts in `firetv/app/src/main/assets/THIRD_PARTY_LICENSES.txt`. npm licences: `scripts/package/web-licenses.mjs`. |
 | The Windows installer's FFmpeg | `scripts/package/ffmpeg-windows.env`: a monthly BtbN release (`autobuild-YYYY-MM-*`, kept for two years), the `win64-gpl-shared` zip of an FFmpeg release branch, its SHA-256 (from the release's `checksums.sha256`), the FFmpeg-Builds commit that tag is of, the build's arguments (`BTBN_BUILD`, the branch with them), and the FFmpeg version and commit in the zip's name. Run the [release dry run](#release-dry-run): it installs the new build and collects its source. |
 | WiX | `WIX_VERSION` in `build.yml` (the tool and both extensions); see *WiX 7's licence* above before a major version. |
 | jellyfin-ffmpeg | `JELLYFIN_FFMPEG_VERSION` and both `.deb` checksums in the `Dockerfile` ([docker/README.md](../docker/README.md#jellyfin-ffmpeg)), and the same version with its portable win64 zip's checksum in `ci.yml`'s Windows job (`JELLYFIN_FFMPEG_VERSION`, `JELLYFIN_FFMPEG_WIN64_SHA256`) and in INSTALL.md's [Windows install steps](INSTALL.md#install) (the jellyfin-ffmpeg snippet's version and hash). |

@@ -2,29 +2,30 @@
 
 A native Kotlin app for watching a [Flux server](https://github.com/vibecook-dev/flux) on Fire TV, built with Compose for TV and Media3. Use the web client to add libraries, run scans and manage devices.
 
-It needs Fire OS 6 or later, which is Android 7.1. The app has never run on a real Fire TV. It has been tested only on a computer, as [Build and test](#build-and-test) describes. Try the [device checks](#check-it-on-a-fire-tv) before you rely on it.
+It needs Fire OS 6 or later, which is Android 7.1. The app has never run on a real Fire TV. It has been tested only on a computer and an emulator, as [Build and test](#build-and-test) describes. Try the [device checks](#check-it-on-a-fire-tv) before you rely on it.
 
 **Vega OS isn't supported.** The Fire TV Stick 4K Select (2025), Stick HD (2026) and Stick 4K 3rd generation (2026) run Vega OS, which can't install Android apps. **Settings → My Fire TV → About** shows which system a device has.
 
-## Build and install
+## Install
 
-You need JDK 21 and the Android SDK, both of which come with Android Studio. There is no download to install yet.
-
-1. Build the app from this folder. If Gradle can't find the SDK, set `ANDROID_HOME` to its location.
-
-   ```sh
-   ./gradlew :app:assembleDebug
-   ```
-
+1. Download `flux-<version>-firetv.apk` from a [Flux release](https://github.com/vibecook-dev/flux/releases). Releases up to 0.1.0-alpha.4 don't have it.
 2. On the Fire TV, open **Settings → My Fire TV → Developer options** and turn on **ADB debugging**. If you don't see developer options, open **About** and press Select seven times on the device's name.
-3. Find the Fire TV's IP address under **About → Network**, then connect and install. Accept the prompt on the TV.
+3. Find the Fire TV's IP address under **About → Network**, then connect and install from your computer with [adb](https://developer.android.com/tools/releases/platform-tools). Accept the prompt on the TV.
 
    ```sh
    adb connect 192.168.1.50:5555
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   adb install -r flux-<version>-firetv.apk
    ```
 
-Turn ADB debugging off again when you have finished.
+Turn ADB debugging off again when you have finished. The app doesn't update itself. Install the next version the same way, and it keeps its server.
+
+To build it yourself, you need JDK 21 and the Android SDK, both of which come with Android Studio. Run this from this folder, then install `app/build/outputs/apk/debug/app-debug.apk`. If Gradle can't find the SDK, set `ANDROID_HOME` to its location.
+
+```sh
+./gradlew :app:assembleDebug
+```
+
+A build of your own has another signature, so Android won't install it over a release, or the other way round. Uninstall the app first. That also deletes the saved server.
 
 ## Connect to a server
 
@@ -77,7 +78,9 @@ The app's tests open the whole app, press the remote's buttons and play a short 
 ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
 ```
 
-CI runs both. Another test plays from a real server. It needs Python 3, ffmpeg with libx264 and libx265, and a Flux server executable:
+CI runs both. It also starts the release build on an emulator of Android TV 7.1, which shows that the app installs and opens there, and nothing about playback. [RELEASING.md](../docs/RELEASING.md) describes how the app is signed and released.
+
+Another test plays from a real server. It needs Python 3, ffmpeg with libx264 and libx265, and a Flux server executable:
 
 ```sh
 python3 scripts/smoke-test.py /path/to/flux-server
